@@ -41,9 +41,26 @@ pnpm --filter web dev
 cd apps/api && uvicorn main:app --reload
 ```
 
+Targeted resume feedback uses Anthropic. Set `ANTHROPIC_API_KEY` and,
+optionally, `ANTHROPIC_MODEL` in your shell, `apps/api/.env`, or repo-root
+`.env` before starting the backend. If `ANTHROPIC_MODEL` is omitted, the API
+uses `claude-sonnet-4-6`.
+
+### Browser Tests
+
+The web app has Playwright e2e coverage for the resume diff review flow.
+
+```bash
+pnpm --filter web exec playwright install chromium
+pnpm test:e2e
+```
+
+See [apps/web/tests/README.md](apps/web/tests/README.md) for local usage,
+debugging commands, and CI details.
+
 ## Tech Stack
 
 - **Frontend**: Next.js 14, React, TypeScript
 - **Backend**: FastAPI, Python
 - **Workflows**: Temporal
-- **AI**: OpenAI Agents SDK
+- **AI**: Anthropic Messages API

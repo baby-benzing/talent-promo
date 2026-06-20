@@ -42,6 +42,16 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-5-mini"  # Default model with structured outputs support
     openai_timeout: int = 60
 
+    # Tavily Configuration (for deep research)
+    tavily_api_key: str = ""  # Optional: Only required for deep research
+
+    # Exa.ai Configuration (for LinkedIn and web search)
+    exa_api_key: str = ""  # Optional: Required for LinkedIn profile research
+
+    # Deep Research Configuration
+    max_research_queries: int = 25  # Maximum search queries per research session
+    max_research_iterations: int = 3  # Maximum reflection/improvement iterations
+
     # Temporal Configuration
     temporal_address: str = "localhost:7233"  # Temporal server address
     temporal_namespace: str = "default"  # Temporal namespace

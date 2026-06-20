@@ -4,6 +4,8 @@
 set -e
 
 PROJECT_DIR="/Users/pmv/tech/talent-promo"
+API_DIR="$PROJECT_DIR/apps/api"
+WEB_DIR="$PROJECT_DIR/apps/web"
 cd "$PROJECT_DIR"
 
 # Colors
@@ -26,6 +28,17 @@ if [ ! -f ".env" ]; then
     echo "  # Then edit .env and add your OPENAI_API_KEY"
     echo ""
     exit 1
+fi
+
+# Basic env var reminder
+if ! grep -q "OPENAI_API_KEY" .env; then
+    echo -e "${YELLOW}⚠️  OPENAI_API_KEY is missing from .env${NC}"
+fi
+if ! grep -q "TAVILY_API_KEY" .env; then
+    echo -e "${YELLOW}⚠️  TAVILY_API_KEY is missing from .env (required for deep research)${NC}"
+fi
+if ! grep -q "EXA_API_KEY" .env; then
+    echo -e "${YELLOW}⚠️  EXA_API_KEY is missing from .env (required for LinkedIn research)${NC}"
 fi
 
 # Check if venv exists
@@ -52,13 +65,20 @@ fi
 
 echo -e "${GREEN}✅ All prerequisites found!${NC}"
 echo ""
-echo "This script will open 3 terminal windows:"
+echo "This script will open multiple terminal windows:"
 echo "  1. Temporal Server (http://localhost:8233)"
-echo "  2. Temporal Worker (processes workflows)"
+echo "  2. Temporal Worker (temporal/worker.py)"
 echo "  3. FastAPI Server (http://localhost:8000)"
+echo "  4. (Optional) Next.js dev server (http://localhost:3000)"
 echo ""
 echo -e "${YELLOW}Press Enter to continue or Ctrl+C to cancel...${NC}"
 read
+
+START_WEB="n"
+read -p "Start Next.js dev server as well? (y/N): " START_WEB_INPUT
+if [[ "$START_WEB_INPUT" == "y" || "$START_WEB_INPUT" == "Y" ]]; then
+    START_WEB="y"
+fi
 
 # macOS - use Terminal.app
 if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -77,7 +97,7 @@ EOF
     # Terminal 2: Worker
     osascript <<EOF
 tell application "Terminal"
-    do script "cd '$PROJECT_DIR' && source venv/bin/activate && echo '▶️  Starting Temporal Worker...' && python -m temporal.worker"
+    do script "cd '$PROJECT_DIR' && source venv/bin/activate && echo '▶️  Starting Temporal Worker...' && python temporal/worker.py"
 end tell
 EOF
     
@@ -86,22 +106,39 @@ EOF
     # Terminal 3: API
     osascript <<EOF
 tell application "Terminal"
-    do script "cd '$PROJECT_DIR/apps/api' && source ../../venv/bin/activate && echo '▶️  Starting FastAPI Server...' && uvicorn main:app --reload"
+    do script "cd '$API_DIR' && source ../../venv/bin/activate && echo '▶️  Starting FastAPI Server...' && uvicorn main:app --reload --port 8000"
 end tell
 EOF
+
+    if [[ "$START_WEB" == "y" ]]; then
+        sleep 2
+        osascript <<EOF
+tell application "Terminal"
+    do script "cd '$WEB_DIR' && echo '▶️  Starting Next.js Dev Server...' && pnpm install && pnpm dev"
+end tell
+EOF
+    fi
     
     echo ""
     echo -e "${GREEN}✅ Services starting in new terminal windows!${NC}"
     echo ""
     echo "Wait ~10 seconds for everything to start, then:"
     echo ""
-    echo "  Run the test:"
-    echo "    python test_workflow.py"
+    echo "  Run backend tests:"
+    echo "    source venv/bin/activate && python -m pytest apps/api/tests/test_deep_research.py"
     echo ""
-    echo "  Or use curl:"
+    echo "  Try the standard agent:"
     echo "    curl -X POST http://localhost:8000/api/research-agent/analyze \\"
     echo "      -H 'Content-Type: application/json' \\"
     echo "      -d '{\"job_title\": \"Software Engineer\"}'"
+    echo ""
+    echo "  Try the Resume Tailor Pro workflow:"
+    echo "    curl -X POST http://localhost:8000/api/research-agent/deep-analyze \\"
+    echo "      -H 'Content-Type: application/json' \\"
+    echo "      -d '{\"job_url\": \"https://example.com/job\", \"company_name\": \"Acme\", \"job_title\": \"Senior Engineer\", \"linkedin_url\": \"https://linkedin.com/in/yourprofile\"}'"
+    echo ""
+    echo "  Then poll status:"
+    echo "    curl http://localhost:8000/api/research-agent/deep-status/<workflow_id>"
     echo ""
     echo "  View Temporal UI:"
     echo "    open http://localhost:8233"
@@ -120,10 +157,12 @@ else
     echo "  temporal server start-dev"
     echo ""
     echo "  # Terminal 2"
-    echo "  cd '$PROJECT_DIR' && source venv/bin/activate && python -m temporal.worker"
+    echo "  cd '$PROJECT_DIR' && source venv/bin/activate && python temporal/worker.py"
     echo ""
     echo "  # Terminal 3"
-    echo "  cd '$PROJECT_DIR/apps/api' && source ../../venv/bin/activate && uvicorn main:app --reload"
+    echo "  cd '$API_DIR' && source ../../venv/bin/activate && uvicorn main:app --reload --port 8000"
+    echo ""
+    echo "  # (Optional) Terminal 4 - Next.js"
+    echo "  cd '$WEB_DIR' && pnpm install && pnpm dev"
     echo ""
 fi
-

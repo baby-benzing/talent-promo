@@ -18,6 +18,8 @@ from temporalio.contrib.openai_agents import ModelActivityParameters, OpenAIAgen
 from temporalio.worker import Worker  # noqa: E402
 
 from temporal.workflows import ResearchWorkflow  # noqa: E402
+from temporal.workflows.deep_research_workflow import DeepResearchWorkflow  # noqa: E402
+from temporal.activities.deep_research_activities import run_deep_research_activity  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,12 @@ async def run_worker() -> None:
     os.environ["OPENAI_API_KEY"] = settings.openai_api_key
     if settings.openai_model:
         os.environ["OPENAI_MODEL"] = settings.openai_model
+    # Set Tavily API key for deep research
+    if settings.tavily_api_key:
+        os.environ["TAVILY_API_KEY"] = settings.tavily_api_key
+    # Set Exa API key for LinkedIn research
+    if settings.exa_api_key:
+        os.environ["EXA_API_KEY"] = settings.exa_api_key
 
     model_params = ModelActivityParameters(
         start_to_close_timeout=timedelta(seconds=settings.openai_timeout),
@@ -57,8 +65,9 @@ async def run_worker() -> None:
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
-        workflows=[ResearchWorkflow],
-        # Activities are automatically registered by the plugin
+        workflows=[ResearchWorkflow, DeepResearchWorkflow],
+        activities=[run_deep_research_activity],
+        # OpenAI Agents plugin activities are automatically registered
     )
 
     logger.info(f"Worker started on task queue: {settings.temporal_task_queue}")

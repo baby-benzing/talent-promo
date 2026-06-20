@@ -15,6 +15,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from temporal.workflows.deep_research_workflow import (  # type: ignore # noqa: E402
+    DeepResearchRequest as WorkflowDeepResearchRequest,
+)
+from temporal.workflows.deep_research_workflow import (  # type: ignore # noqa: E402
+    DeepResearchResult,
+    DeepResearchWorkflow,
+)
 from temporal.workflows.research_workflow import (  # type: ignore # noqa: E402
     ResearchRequest as WorkflowResearchRequest,
 )
@@ -51,6 +58,27 @@ async def get_temporal_client() -> Client:
             plugins=[plugin],
         )
     return _temporal_client
+
+
+# Separate cached client for the deep-research endpoints, which deliberately run WITHOUT the
+# OpenAI Agents plugin. Reused across /deep-analyze and /deep-status so we don't open a fresh
+# gRPC connection on every start and every status poll (~180 polls per run), which added
+# latency and could surface a live workflow as a spurious 404.
+_deep_temporal_client: Client | None = None
+
+
+async def get_deep_temporal_client() -> Client:
+    """Get or create the cached Temporal client for deep-research endpoints (no plugin)."""
+    global _deep_temporal_client
+    if _deep_temporal_client is None:
+        from config import get_settings
+
+        settings = get_settings()
+        _deep_temporal_client = await Client.connect(
+            settings.temporal_address,
+            namespace=settings.temporal_namespace,
+        )
+    return _deep_temporal_client
 
 
 class ResearchRequest(BaseModel):
@@ -92,6 +120,67 @@ class ResearchStatusResponse(BaseModel):
     error: str | None = None
 
 
+class DeepResearchRequest(BaseModel):
+    """Request for Resume Tailor Pro agent."""
+
+    job_url: str = Field(
+        ...,
+        description="URL to the job posting",
+        min_length=1,
+        max_length=1000,
+    )
+    linkedin_url: str = Field(
+        default="",
+        description="Candidate's LinkedIn profile URL (optional)",
+        max_length=1000,
+    )
+    candidate_name: str = Field(
+        default="",
+        description="Candidate's name (optional)",
+        max_length=100,
+    )
+    company_name: str = Field(
+        default="",
+        description="Name of the company (optional)",
+        max_length=100,
+    )
+    job_title: str = Field(
+        default="",
+        description="Job title (optional)",
+        max_length=100,
+    )
+    research_depth: str = Field(
+        default="deep",
+        description="Research depth: 'fast' or 'deep'",
+    )
+
+
+class DeepResearchResponse(BaseModel):
+    """Response with Resume Tailor Pro workflow ID for tracking."""
+
+    request_id: str
+    workflow_id: str
+    job_url: str
+    linkedin_url: str = ""
+    candidate_name: str = ""
+    company_name: str
+    job_title: str
+    status: str
+
+
+class DeepResearchStatusResponse(BaseModel):
+    """Response with deep research workflow status and results if complete."""
+
+    request_id: str
+    workflow_id: str
+    job_url: str
+    company_name: str
+    job_title: str
+    status: str
+    result: DeepResearchResult | None = None
+    error: str | None = None
+
+
 @router.post("/analyze", response_model=ResearchResponse)
 async def analyze_role(request: ResearchRequest) -> ResearchResponse:
     """
@@ -119,9 +208,7 @@ async def analyze_role(request: ResearchRequest) -> ResearchResponse:
         client = await get_temporal_client()
 
         # Start workflow (non-blocking)
-        workflow_request = WorkflowResearchRequest(
-            job_title=request.job_title, job_url=request.job_url
-        )
+        workflow_request = WorkflowResearchRequest(job_title=request.job_title, job_url=request.job_url)
         await client.start_workflow(
             ResearchWorkflow.run,
             workflow_request,
@@ -219,4 +306,145 @@ async def get_workflow_status(workflow_id: str) -> ResearchStatusResponse:
 
     except Exception as e:
         logger.error(f"[{request_id}] Failed to get workflow status: {str(e)}")
+        raise HTTPException(status_code=404, detail=f"Workflow not found or error: {str(e)}")
+
+
+@router.post("/deep-analyze", response_model=DeepResearchResponse)
+async def deep_analyze_role(request: DeepResearchRequest) -> DeepResearchResponse:
+    """
+    Start Resume Tailor Pro workflow using Temporal and LangGraph.
+
+    This endpoint starts a comprehensive research workflow that:
+    - Uses hierarchical multi-agent architecture with LangGraph
+    - Coordinates three specialized sub-agents:
+      - candidate_profile_researcher: Researches LinkedIn profiles using Exa
+      - job_and_company_researcher: Researches job/company using Exa + Tavily
+      - similar_hire_researcher: Researches recent hires using Exa
+    - Provides automatic retries on failures
+    - Enables progress tracking via Temporal UI
+    - Returns immediately with a workflow ID for tracking
+
+    The workflow typically takes 5-10 minutes to complete.
+    Use the /deep-status/{workflow_id} endpoint to check progress and results.
+    """
+    request_id = str(uuid.uuid4())
+    workflow_id = f"deep-research-{request_id}"
+
+    logger.info(f"[{request_id}] Starting Resume Tailor Pro workflow: {request.job_title} at {request.company_name}")
+
+    try:
+        # Reuse the cached deep-research client (no OpenAI Agents plugin on this path).
+        client = await get_deep_temporal_client()
+
+        # Start workflow (non-blocking)
+        workflow_request = WorkflowDeepResearchRequest(
+            job_url=request.job_url,
+            linkedin_url=request.linkedin_url,
+            candidate_name=request.candidate_name,
+            company_name=request.company_name,
+            job_title=request.job_title,
+            research_depth=request.research_depth,
+        )
+        await client.start_workflow(
+            DeepResearchWorkflow.run,
+            workflow_request,
+            id=workflow_id,
+            task_queue="research-task-queue",
+        )
+
+        logger.info(f"[{request_id}] Resume Tailor Pro workflow started: {workflow_id}")
+
+        return DeepResearchResponse(
+            request_id=request_id,
+            workflow_id=workflow_id,
+            job_url=request.job_url,
+            linkedin_url=request.linkedin_url,
+            candidate_name=request.candidate_name,
+            company_name=request.company_name,
+            job_title=request.job_title,
+            status="running",
+        )
+
+    except Exception as e:
+        logger.error(f"[{request_id}] Failed to start deep research workflow: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to start deep research workflow: {str(e)}")
+
+
+@router.get("/deep-status/{workflow_id}", response_model=DeepResearchStatusResponse)
+async def get_deep_workflow_status(workflow_id: str) -> DeepResearchStatusResponse:
+    """
+    Get the status and results of a deep research workflow.
+
+    Returns:
+    - status: "running", "completed", or "failed"
+    - result: Deep research results with full report if completed
+    - error: Error message if failed
+    """
+    # Extract request_id from workflow_id
+    request_id = workflow_id.replace("deep-research-", "")
+
+    try:
+        # Reuse the cached deep-research client (avoids a fresh connection per poll).
+        client = await get_deep_temporal_client()
+
+        # Get workflow handle
+        handle = client.get_workflow_handle(workflow_id)
+
+        # Check workflow status without blocking
+        description = await handle.describe()
+        status_name = description.status.name if description.status else "UNKNOWN"
+
+        if status_name == "COMPLETED":
+            # Workflow completed - fetch the result
+            try:
+                result = await handle.result()
+                logger.info(f"[{request_id}] Deep research workflow completed successfully")
+
+                return DeepResearchStatusResponse(
+                    request_id=request_id,
+                    workflow_id=workflow_id,
+                    job_url=result.job_url,
+                    company_name=result.company_name,
+                    job_title=result.job_title,
+                    status="completed",
+                    result=result.result,
+                )
+            except Exception as e:
+                # Result fetch failed, but workflow says completed
+                logger.error(f"[{request_id}] Failed to fetch completed workflow result: {str(e)}")
+                return DeepResearchStatusResponse(
+                    request_id=request_id,
+                    workflow_id=workflow_id,
+                    job_url="",
+                    company_name="",
+                    job_title="[Completed]",
+                    status="completed",
+                    error=f"Failed to retrieve result: {str(e)}",
+                )
+
+        elif status_name == "RUNNING":
+            # Workflow is still running - return immediately
+            return DeepResearchStatusResponse(
+                request_id=request_id,
+                workflow_id=workflow_id,
+                job_url="",
+                company_name="",
+                job_title="[In Progress]",
+                status="running",
+            )
+
+        else:
+            # Workflow failed or in another state
+            return DeepResearchStatusResponse(
+                request_id=request_id,
+                workflow_id=workflow_id,
+                job_url="",
+                company_name="",
+                job_title="[Failed]",
+                status="failed",
+                error=f"Workflow status: {status_name}",
+            )
+
+    except Exception as e:
+        logger.error(f"[{request_id}] Failed to get deep research workflow status: {str(e)}")
         raise HTTPException(status_code=404, detail=f"Workflow not found or error: {str(e)}")

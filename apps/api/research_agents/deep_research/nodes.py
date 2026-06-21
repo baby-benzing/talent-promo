@@ -9,6 +9,7 @@ Implements:
 - Synthesis and report generation nodes
 """
 
+import asyncio
 import logging
 from typing import Any
 
@@ -150,70 +151,6 @@ class ResearchNodes:
                 f"Sub-agent tool allow-lists reference unknown tools: {missing}. "
                 f"Available tools: {sorted(self.tool_registry)}"
             )
-
-    # =========================================================================
-    # ORCHESTRATOR NODE
-    # =========================================================================
-
-    def orchestrator_node(self, state: ResearchState) -> dict[str, Any]:
-        """Main orchestrator that coordinates sub-agents.
-
-        Determines which sub-agent to run next based on task status.
-        """
-        logger.info(f"Orchestrator - Stage: {state['current_stage']}")
-
-        # Check for pending sub-agent tasks
-        pending_tasks = [t for t in state["sub_agent_tasks"] if t["status"] == "pending"]
-
-        if pending_tasks:
-            # Get next pending task
-            next_task = pending_tasks[0]
-            agent_name = next_task["agent_name"]
-
-            # Update task status
-            updated_tasks = []
-            for task in state["sub_agent_tasks"]:
-                if task["agent_name"] == agent_name:
-                    task = SubAgentTask(
-                        agent_name=task["agent_name"],
-                        status="in_progress",
-                        input_data=task["input_data"],
-                        output_data=task["output_data"],
-                        error=task["error"],
-                    )
-                updated_tasks.append(task)
-
-            # Route to appropriate sub-agent
-            stage_map = {
-                "candidate_profile_researcher": "researching_candidate",
-                "job_and_company_researcher": "researching_job",
-                "similar_hire_researcher": "researching_similar_hires",
-            }
-
-            return {
-                "current_stage": stage_map.get(agent_name, "researching_job"),
-                "sub_agent_tasks": updated_tasks,
-                "messages": [AIMessage(content=f"Dispatching {agent_name}...")],
-            }
-
-        # All sub-agent tasks complete - check for synthesis
-        all_complete = all(t["status"] in ("completed", "failed") for t in state["sub_agent_tasks"])
-
-        if all_complete and state["current_stage"] != "complete":
-            if not state.get("final_report"):
-                return {
-                    "current_stage": "synthesizing",
-                    "messages": [AIMessage(content="All research complete. Starting synthesis.")],
-                }
-            else:
-                return {
-                    "current_stage": "complete",
-                    "messages": [AIMessage(content="Report complete.")],
-                }
-
-        return {
-            "messages": [AIMessage(content="Continuing orchestration...")],
-        }
 
     # =========================================================================
     # SUB-AGENT: Candidate Profile Researcher
@@ -396,6 +333,66 @@ class ResearchNodes:
         except Exception as e:
             logger.error(f"Similar hire research failed: {e}")
             return self._mark_task_failed(state, "similar_hire_researcher", str(e))
+
+    # =========================================================================
+    # PARALLEL RESEARCH DISPATCH
+    # =========================================================================
+
+    async def parallel_research_node(self, state: ResearchState) -> dict[str, Any]:
+        """Run all pending sub-agent researchers concurrently, then merge their results.
+
+        Replaces the old orchestrator star-loop that serialized the three independent
+        researchers. Each researcher node is blocking (LLM + web-search I/O), so we run
+        them in threads via asyncio.gather to get true concurrency (~3x on the research
+        phase, the dominant cost), then merge the per-agent partial state updates into one.
+        """
+        logger.info("Parallel research dispatch starting")
+
+        method_map = {
+            "candidate_profile_researcher": self.candidate_profile_researcher_node,
+            "job_and_company_researcher": self.job_and_company_researcher_node,
+            "similar_hire_researcher": self.similar_hire_researcher_node,
+        }
+        pending = [
+            t
+            for t in state["sub_agent_tasks"]
+            if t["status"] in ("pending", "in_progress") and t["agent_name"] in method_map
+        ]
+
+        partials = await asyncio.gather(
+            *(asyncio.to_thread(method_map[t["agent_name"]], state) for t in pending),
+            return_exceptions=True,
+        )
+
+        base_queries = state.get("total_queries_used", 0)
+        total_queries = base_queries
+        research_outputs: dict[str, Any] = {}
+        task_overrides: dict[str, SubAgentTask] = {}
+        messages: list[Any] = []
+
+        for partial in partials:
+            if isinstance(partial, BaseException):
+                logger.error(f"Sub-agent crashed: {partial}")
+                continue
+            # Each partial sums its own queries onto the shared base; recover the delta.
+            total_queries += partial.get("total_queries_used", base_queries) - base_queries
+            for key in ("candidate_research", "job_company_research", "similar_hire_research"):
+                if key in partial:
+                    research_outputs[key] = partial[key]
+            for task in partial.get("sub_agent_tasks", []):
+                if task["status"] in ("completed", "failed"):
+                    task_overrides[task["agent_name"]] = task
+            messages.extend(partial.get("messages", []))
+
+        updated_tasks = [task_overrides.get(t["agent_name"], t) for t in state["sub_agent_tasks"]]
+
+        return {
+            **research_outputs,
+            "sub_agent_tasks": updated_tasks,
+            "total_queries_used": total_queries,
+            "current_stage": "synthesizing",
+            "messages": messages or [AIMessage(content="Research complete.")],
+        }
 
     # =========================================================================
     # SYNTHESIS NODE

@@ -10,7 +10,6 @@ Architecture:
 """
 
 import logging
-from typing import Literal
 
 from apps.api.research_agents.deep_research.config import DeepResearchConfig
 from apps.api.research_agents.deep_research.nodes import create_research_nodes
@@ -20,49 +19,6 @@ from langchain_openai import ChatOpenAI
 from langgraph.graph import END, StateGraph
 
 logger = logging.getLogger(__name__)
-
-
-def route_from_orchestrator(
-    state: ResearchState,
-) -> Literal[
-    "candidate_profile_researcher", "job_and_company_researcher", "similar_hire_researcher", "synthesis", "END"
-]:
-    """Route from orchestrator to appropriate sub-agent or synthesis."""
-    stage = state.get("current_stage", "initializing")
-
-    if stage == "researching_candidate":
-        return "candidate_profile_researcher"
-    elif stage == "researching_job":
-        return "job_and_company_researcher"
-    elif stage == "researching_similar_hires":
-        return "similar_hire_researcher"
-    elif stage == "synthesizing":
-        return "synthesis"
-    elif stage == "complete":
-        return "END"
-    else:
-        # Check if there are pending tasks
-        pending = [t for t in state["sub_agent_tasks"] if t["status"] == "pending"]
-        if pending:
-            agent = pending[0]["agent_name"]
-            if agent == "candidate_profile_researcher":
-                return "candidate_profile_researcher"
-            elif agent == "job_and_company_researcher":
-                return "job_and_company_researcher"
-            elif agent == "similar_hire_researcher":
-                return "similar_hire_researcher"
-
-        # All tasks complete
-        if state.get("final_report"):
-            return "END"
-        return "synthesis"
-
-
-def route_after_synthesis(state: ResearchState) -> Literal["report", "END"]:
-    """Route after synthesis to report generation."""
-    if state.get("current_stage") == "generating_recommendations":
-        return "report"
-    return "END"
 
 
 def create_research_graph(config: DeepResearchConfig):
@@ -117,47 +73,17 @@ def create_research_graph(config: DeepResearchConfig):
     # Build the graph
     workflow = StateGraph(ResearchState)
 
-    # Add nodes
-    workflow.add_node("orchestrator", nodes.orchestrator_node)
-    workflow.add_node("candidate_profile_researcher", nodes.candidate_profile_researcher_node)
-    workflow.add_node("job_and_company_researcher", nodes.job_and_company_researcher_node)
-    workflow.add_node("similar_hire_researcher", nodes.similar_hire_researcher_node)
+    # Add nodes. parallel_research runs the (1-3) independent sub-agents concurrently,
+    # replacing the old orchestrator star-loop that ran them one at a time.
+    workflow.add_node("parallel_research", nodes.parallel_research_node)
     workflow.add_node("synthesis", nodes.synthesis_node)
     workflow.add_node("report", nodes.report_generation_node)
     workflow.add_node("resume_drafter", nodes.resume_drafter_node)
 
-    # Set entry point
-    workflow.set_entry_point("orchestrator")
-
-    # Orchestrator routes to sub-agents or synthesis
-    workflow.add_conditional_edges(
-        "orchestrator",
-        route_from_orchestrator,
-        {
-            "candidate_profile_researcher": "candidate_profile_researcher",
-            "job_and_company_researcher": "job_and_company_researcher",
-            "similar_hire_researcher": "similar_hire_researcher",
-            "synthesis": "synthesis",
-            "END": END,
-        },
-    )
-
-    # Sub-agents return to orchestrator
-    workflow.add_edge("candidate_profile_researcher", "orchestrator")
-    workflow.add_edge("job_and_company_researcher", "orchestrator")
-    workflow.add_edge("similar_hire_researcher", "orchestrator")
-
-    # Synthesis routes to report
-    workflow.add_conditional_edges(
-        "synthesis",
-        route_after_synthesis,
-        {
-            "report": "report",
-            "END": END,
-        },
-    )
-
-    # Report flows into resume drafting, which ends the workflow
+    # Linear pipeline: research (parallel) -> synthesis -> report -> resume drafting -> END
+    workflow.set_entry_point("parallel_research")
+    workflow.add_edge("parallel_research", "synthesis")
+    workflow.add_edge("synthesis", "report")
     workflow.add_edge("report", "resume_drafter")
     workflow.add_edge("resume_drafter", END)
 

@@ -196,15 +196,15 @@ class TestResearchNodes:
             tools.append(tool)
         return tools
 
-    def test_orchestrator_routes_to_first_task(self, mock_model, mock_tools):
-        """Test orchestrator routes to first pending task."""
+    @pytest.mark.asyncio
+    async def test_parallel_research_runs_all_pending(self, mock_model, mock_tools):
+        """parallel_research_node runs all pending sub-agents concurrently and merges them."""
         from apps.api.research_agents.deep_research.nodes import create_research_nodes
 
         nodes = create_research_nodes(
             research_model=mock_model,
             report_model=mock_model,
             tools=mock_tools,
-            max_queries=25,
         )
 
         state = create_initial_state(
@@ -215,11 +215,14 @@ class TestResearchNodes:
             job_title="Software Engineer",
         )
 
-        # Execute orchestrator
-        result = nodes.orchestrator_node(state)
+        result = await nodes.parallel_research_node(state)
 
-        # Should route to first pending sub-agent
-        assert "current_stage" in result
+        assert result["current_stage"] == "synthesizing"
+        # All three sub-agents (linkedin + company present) were attempted and resolved
+        statuses = [t["status"] for t in result["sub_agent_tasks"]]
+        assert all(s in ("completed", "failed") for s in statuses)
+        # The mock model returns content with no tool calls, so research outputs are produced
+        assert "job_company_research" in result
 
     def test_resume_drafter_produces_variants(self, mock_model, mock_tools):
         """resume_drafter_node should emit one well-shaped draft per requested variant."""

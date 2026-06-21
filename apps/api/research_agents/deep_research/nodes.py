@@ -16,6 +16,8 @@ from apps.api.research_agents.deep_research.prompts import (
     CANDIDATE_PROFILE_RESEARCHER_PROMPT,
     FINAL_REPORT_PROMPT,
     JOB_AND_COMPANY_RESEARCHER_PROMPT,
+    RESUME_DRAFTER_PROMPT,
+    RESUME_DRAFTER_SYSTEM_PROMPT,
     RESUME_TAILOR_PRO_SYSTEM_PROMPT,
     RESUME_TAILOR_SYNTHESIS_PROMPT,
     SIMILAR_HIRE_RESEARCHER_PROMPT,
@@ -61,6 +63,35 @@ SIMILAR_HIRE_TOOLS = [
     "think_tool",
 ]
 
+# Distinct "angles" for the tailored resume variants the resume_drafter produces (v1..vN).
+# Each angle re-emphasizes the SAME real experience differently; it never changes the facts.
+RESUME_DRAFT_ANGLES = [
+    {
+        "label": "Balanced & ATS-optimized",
+        "summary": "Even coverage with strong keyword alignment to the job description.",
+        "instruction": (
+            "Produce a well-rounded resume that maximizes ATS keyword alignment with the target "
+            "role while keeping each section balanced. Lead with a concise professional summary."
+        ),
+    },
+    {
+        "label": "Impact & metrics-forward",
+        "summary": "Leads with quantified outcomes and achievements.",
+        "instruction": (
+            "Emphasize measurable impact: surface quantified achievements and outcomes first in "
+            "each role. Only use metrics that appear in or are directly supported by the source resume."
+        ),
+    },
+    {
+        "label": "Seniority & leadership-forward",
+        "summary": "Highlights scope, ownership, and leadership signals.",
+        "instruction": (
+            "Emphasize scope, ownership, cross-functional leadership, and strategic impact suited "
+            "to a more senior framing of the candidate's real experience."
+        ),
+    },
+]
+
 
 class ResearchNodes:
     """Collection of nodes for the Resume Tailor Pro workflow.
@@ -78,6 +109,7 @@ class ResearchNodes:
         tools: list[Any],
         max_queries: int = 25,
         max_searches_per_agent: int = 7,
+        num_resume_variants: int = 3,
     ):
         """Initialize research nodes.
 
@@ -87,12 +119,14 @@ class ResearchNodes:
             tools: List of research tools
             max_queries: Maximum total queries allowed
             max_searches_per_agent: Maximum searches per sub-agent
+            num_resume_variants: Number of tailored resume variants to draft
         """
         self.research_model = research_model
         self.report_model = report_model
         self.tools = tools
         self.max_queries = max_queries
         self.max_searches_per_agent = max_searches_per_agent
+        self.num_resume_variants = num_resume_variants
 
         # Tool lookup by name
         self.tool_registry = {getattr(tool, "name", f"tool_{idx}"): tool for idx, tool in enumerate(tools)}
@@ -467,6 +501,64 @@ class ResearchNodes:
             }
 
     # =========================================================================
+    # RESUME DRAFTER NODE
+    # =========================================================================
+
+    def resume_drafter_node(self, state: ResearchState) -> dict[str, Any]:
+        """Generate tailored resume variants from the synthesis + the source resume.
+
+        Produces flat resume TEXT (one variant per angle) for the diff-review UI. Uses ONLY
+        facts from the source resume; the research informs positioning and ATS keywords.
+        """
+        logger.info("Resume drafter starting")
+
+        source_resume = state.get("source_resume", "") or ""
+        positioning = state.get("positioning_strategy", "") or ""
+        skill_alignment = state.get("skill_alignment", {}) or {}
+        recommendations = state.get("tailored_recommendations", []) or []
+        research_summary = self._build_research_summary(state)
+        job_title = state.get("job_title", "") or "the target role"
+        company_name = state.get("company_name", "") or "the target company"
+
+        angles = RESUME_DRAFT_ANGLES[: max(1, self.num_resume_variants)]
+        drafts: list[dict] = []
+
+        for angle in angles:
+            prompt = RESUME_DRAFTER_PROMPT.format(
+                date=get_today_str(),
+                job_title=job_title,
+                company_name=company_name,
+                angle=angle["instruction"],
+                source_resume=source_resume or "(no source resume provided)",
+                positioning_strategy=positioning or "(no positioning strategy available)",
+                skill_alignment=self._format_skill_alignment(skill_alignment),
+                recommendations="\n".join(f"- {r}" for r in recommendations) or "(none)",
+                research_summary=research_summary,
+            )
+            try:
+                messages = [
+                    SystemMessage(content=RESUME_DRAFTER_SYSTEM_PROMPT),
+                    HumanMessage(content=prompt),
+                ]
+                response = self.research_model.invoke(messages)
+                drafts.append(
+                    {
+                        "label": angle["label"],
+                        "summary": angle["summary"],
+                        "text": (response.content or "").strip(),
+                    }
+                )
+            except Exception as e:
+                logger.error(f"Resume draft '{angle['label']}' failed: {e}")
+
+        logger.info(f"Resume drafter produced {len(drafts)} variant(s)")
+        return {
+            "resume_drafts": drafts,
+            "current_stage": "complete",
+            "messages": [AIMessage(content=f"Generated {len(drafts)} tailored resume variant(s).")],
+        }
+
+    # =========================================================================
     # HELPER METHODS
     # =========================================================================
 
@@ -727,6 +819,7 @@ def create_research_nodes(
     tools: list[Any],
     max_queries: int = 25,
     max_searches_per_agent: int = 7,
+    num_resume_variants: int = 3,
 ) -> ResearchNodes:
     """Factory function to create research nodes."""
     return ResearchNodes(
@@ -735,4 +828,5 @@ def create_research_nodes(
         tools=tools,
         max_queries=max_queries,
         max_searches_per_agent=max_searches_per_agent,
+        num_resume_variants=num_resume_variants,
     )

@@ -36,6 +36,8 @@ class DeepResearchConfig:
         # Per-call resilience
         request_timeout: float = 45.0,
         max_retries: int = 2,
+        # Resume generation
+        num_resume_variants: int = 3,
     ):
         """Initialize configuration.
 
@@ -79,6 +81,9 @@ class DeepResearchConfig:
         # instead of stalling the serial chain (and tripping the Temporal heartbeat).
         self.request_timeout = request_timeout
         self.max_retries = max_retries
+
+        # Number of tailored resume variants the resume_drafter produces (v1..vN).
+        self.num_resume_variants = num_resume_variants
 
     def get_model_params(self, model_name: str) -> dict:
         """Get appropriate parameters for the model.

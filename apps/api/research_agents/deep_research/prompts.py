@@ -374,6 +374,63 @@ Today's date is {date}.
 
 
 # =============================================================================
+# RESUME DRAFTING (produces tailored resume TEXT, one variant per "angle")
+# =============================================================================
+
+RESUME_DRAFTER_SYSTEM_PROMPT = (
+    "You are an expert resume writer. You rewrite a candidate's resume to target a specific "
+    "role using ONLY facts present in their source resume and the research provided. You never "
+    "invent employers, titles, dates, degrees, certifications, or metrics that are not supported "
+    "by the source. You may rephrase, reorder, and re-emphasize real experience, but you must "
+    "never fabricate experience."
+)
+
+RESUME_DRAFTER_PROMPT = """Rewrite the candidate's resume as plain text, tailored for the target role.
+
+Today's date is {date}.
+
+<Target Role>
+{job_title} at {company_name}
+</Target Role>
+
+<Variant Angle>
+{angle}
+</Variant Angle>
+
+<Source Resume>
+{source_resume}
+</Source Resume>
+
+<Positioning Strategy>
+{positioning_strategy}
+</Positioning Strategy>
+
+<Skill Alignment>
+{skill_alignment}
+</Skill Alignment>
+
+<Tailored Recommendations>
+{recommendations}
+</Tailored Recommendations>
+
+<Research Summary>
+{research_summary}
+</Research Summary>
+
+<Instructions>
+- Output ONLY the resume text - no commentary, no markdown code fences, no preamble.
+- Use clear plain-text sections (e.g. SUMMARY, EXPERIENCE, SKILLS, EDUCATION); one item per line.
+- Preserve the candidate's real employers, titles, dates, and education exactly as in the source.
+- Tailor wording, ordering, and emphasis to the target role and the variant angle.
+- Weave in ATS keywords from the research only where truthfully supported by real experience.
+- Do NOT invent skills, metrics, or experience not present in the source resume.
+- If the source resume is empty, produce a concise, clearly-marked TEMPLATE grounded only in the
+  research, without inventing the candidate's specific history.
+</Instructions>
+"""
+
+
+# =============================================================================
 # COMPRESSION AND REFLECTION
 # =============================================================================
 

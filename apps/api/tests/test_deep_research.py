@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+
 from apps.api.research_agents.deep_research import DeepResearchAgent, DeepResearchConfig
 from apps.api.research_agents.deep_research.state import create_initial_state
 
@@ -221,6 +222,52 @@ class TestResearchNodes:
         # Should route to first pending sub-agent
         assert "current_stage" in result
 
+    def test_resume_drafter_produces_variants(self, mock_model, mock_tools):
+        """resume_drafter_node should emit one well-shaped draft per requested variant."""
+        from apps.api.research_agents.deep_research.nodes import create_research_nodes
+
+        nodes = create_research_nodes(
+            research_model=mock_model,
+            report_model=mock_model,
+            tools=mock_tools,
+            num_resume_variants=2,
+        )
+
+        state = create_initial_state(
+            job_url="https://example.com/job",
+            company_name="Acme Corp",
+            job_title="Software Engineer",
+            source_resume="Jane Doe\nEngineer at Foo\n- Built X",
+        )
+        state["positioning_strategy"] = "Lead with measurable impact."
+
+        result = nodes.resume_drafter_node(state)
+
+        assert result["current_stage"] == "complete"
+        drafts = result["resume_drafts"]
+        assert len(drafts) == 2  # capped to num_resume_variants
+        for draft in drafts:
+            assert set(draft.keys()) == {"label", "summary", "text"}
+            assert draft["text"]  # non-empty (mock model content)
+        # Distinct angles -> distinct labels
+        assert len({d["label"] for d in drafts}) == 2
+
+    def test_resume_drafter_handles_empty_source_resume(self, mock_model, mock_tools):
+        """Drafter must still produce variants (a template) when no source resume is given."""
+        from apps.api.research_agents.deep_research.nodes import create_research_nodes
+
+        nodes = create_research_nodes(
+            research_model=mock_model,
+            report_model=mock_model,
+            tools=mock_tools,
+            num_resume_variants=1,
+        )
+        state = create_initial_state(job_url="https://example.com/job", job_title="SWE")
+
+        result = nodes.resume_drafter_node(state)
+
+        assert len(result["resume_drafts"]) == 1
+
 
 class TestDeepResearchWorkflow:
     """Tests for deep research Temporal workflow."""
@@ -303,9 +350,10 @@ class TestDeepResearchActivityErrors:
     async def test_missing_api_key_raises_non_retryable(self, monkeypatch):
         """A missing API key is deterministic — retrying can't help, so it must be
         non-retryable (this is what turned a fast failure into a ~6-min retry bomb)."""
-        from temporal.activities import deep_research_activities as acts
         from temporalio import activity
         from temporalio.exceptions import ApplicationError
+
+        from temporal.activities import deep_research_activities as acts
 
         class _Settings:
             openai_api_key = ""  # missing -> deterministic failure

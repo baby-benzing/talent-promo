@@ -28,6 +28,7 @@ class ResearchOutput(TypedDict):
 
     final_report: str
     report_sections: list[dict]
+    resume_drafts: list[dict]  # tailored resume variants: [{label, summary, text}]
     total_queries_used: int
     research_findings_count: int
     # Sub-agent outputs
@@ -67,6 +68,7 @@ class DeepResearchAgent:
         candidate_name: str = "",
         company_name: str = "",
         job_title: str = "",
+        source_resume: str = "",
     ) -> ResearchOutput:
         """Execute research on a job posting and candidate profile.
 
@@ -93,6 +95,7 @@ class DeepResearchAgent:
             candidate_name=candidate_name,
             company_name=company_name,
             job_title=job_title,
+            source_resume=source_resume,
         )
 
         # Convert internal state to clean output format
@@ -108,6 +111,7 @@ class DeepResearchAgent:
         output = ResearchOutput(
             final_report=final_state.get("final_report", ""),
             report_sections=report_sections,
+            resume_drafts=[dict(d) for d in final_state.get("resume_drafts", [])],
             total_queries_used=final_state.get("total_queries_used", 0),
             research_findings_count=len(final_state.get("report_sections", [])),
             candidate_research=dict(final_state.get("candidate_research"))

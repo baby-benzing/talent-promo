@@ -111,6 +111,7 @@ def create_research_graph(config: DeepResearchConfig):
         tools=tools,
         max_queries=config.max_queries,
         max_searches_per_agent=config.max_searches_per_task,
+        num_resume_variants=config.num_resume_variants,
     )
 
     # Build the graph
@@ -123,6 +124,7 @@ def create_research_graph(config: DeepResearchConfig):
     workflow.add_node("similar_hire_researcher", nodes.similar_hire_researcher_node)
     workflow.add_node("synthesis", nodes.synthesis_node)
     workflow.add_node("report", nodes.report_generation_node)
+    workflow.add_node("resume_drafter", nodes.resume_drafter_node)
 
     # Set entry point
     workflow.set_entry_point("orchestrator")
@@ -155,8 +157,9 @@ def create_research_graph(config: DeepResearchConfig):
         },
     )
 
-    # Report ends the workflow
-    workflow.add_edge("report", END)
+    # Report flows into resume drafting, which ends the workflow
+    workflow.add_edge("report", "resume_drafter")
+    workflow.add_edge("resume_drafter", END)
 
     # Compile the graph
     app = workflow.compile()
@@ -173,6 +176,7 @@ async def run_research(
     candidate_name: str = "",
     company_name: str = "",
     job_title: str = "",
+    source_resume: str = "",
 ) -> ResearchState:
     """Run the Resume Tailor Pro workflow.
 
@@ -199,6 +203,7 @@ async def run_research(
         candidate_name=candidate_name,
         company_name=company_name,
         job_title=job_title,
+        source_resume=source_resume,
     )
 
     # Run the workflow

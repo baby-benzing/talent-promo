@@ -84,6 +84,7 @@ class ResearchState(TypedDict):
     candidate_name: str
     company_name: str
     job_title: str
+    source_resume: str  # the candidate's current resume text, to be tailored
 
     # Agent coordination
     messages: Annotated[list[BaseMessage], add_messages]
@@ -113,6 +114,7 @@ class ResearchState(TypedDict):
     # Final output
     final_report: str
     report_sections: list[dict]
+    resume_drafts: list[dict]  # tailored resume variants: [{label, summary, text}]
 
     # Metrics
     total_queries_used: int
@@ -125,6 +127,7 @@ def create_initial_state(
     candidate_name: str = "",
     company_name: str = "",
     job_title: str = "",
+    source_resume: str = "",
 ) -> ResearchState:
     """Create initial state for Resume Tailor Pro workflow.
 
@@ -193,6 +196,7 @@ def create_initial_state(
         candidate_name=candidate_name,
         company_name=company_name,
         job_title=job_title,
+        source_resume=source_resume,
         # Coordination
         messages=[],
         current_stage="initializing",
@@ -208,6 +212,7 @@ def create_initial_state(
         # Final output
         final_report="",
         report_sections=[],
+        resume_drafts=[],
         # Metrics
         total_queries_used=0,
         research_findings_count=0,

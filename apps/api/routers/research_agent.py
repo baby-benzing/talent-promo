@@ -153,6 +153,11 @@ class DeepResearchRequest(BaseModel):
         default="deep",
         description="Research depth: 'fast' or 'deep'",
     )
+    source_resume: str = Field(
+        default="",
+        description="The candidate's current resume text to tailor",
+        max_length=50000,
+    )
 
 
 class DeepResearchResponse(BaseModel):
@@ -344,6 +349,7 @@ async def deep_analyze_role(request: DeepResearchRequest) -> DeepResearchRespons
             company_name=request.company_name,
             job_title=request.job_title,
             research_depth=request.research_depth,
+            source_resume=request.source_resume,
         )
         await client.start_workflow(
             DeepResearchWorkflow.run,

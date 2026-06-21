@@ -15,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
 # Note: Using absolute import from routers for compatibility with pytest pythonpath config
 # When running the API, use: cd apps/api && uvicorn main:app --reload
 from routers import agents, documents, jobs, research, research_agent  # noqa: E402
+from review_feedback import router as review_feedback_router  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ app.add_middleware(
         "http://localhost:3008",
         "http://localhost:3009",
         "http://localhost:3010",
+        "http://127.0.0.1:3000",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -75,6 +77,7 @@ app.include_router(research.router)
 app.include_router(research_agent.router)
 app.include_router(jobs.router)
 app.include_router(documents.router)
+app.include_router(review_feedback_router)
 
 
 @app.get("/")

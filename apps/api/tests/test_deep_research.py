@@ -300,6 +300,139 @@ class TestResearchNodes:
 
         assert len(result["resume_drafts"]) == 1
 
+    @pytest.mark.asyncio
+    async def test_parallel_research_survives_a_crashed_subagent(self, mock_model, mock_tools, monkeypatch):
+        """A crashed researcher is skipped; the survivors still merge (current_stage advances)."""
+        from apps.api.research_agents.deep_research.nodes import create_research_nodes
+
+        nodes = create_research_nodes(research_model=mock_model, report_model=mock_model, tools=mock_tools)
+
+        def boom(_state):
+            raise RuntimeError("candidate crashed")
+
+        monkeypatch.setattr(nodes, "candidate_profile_researcher_node", boom)
+
+        state = create_initial_state(
+            job_url="https://example.com/job",
+            linkedin_url="https://linkedin.com/in/j",
+            company_name="Acme",
+            job_title="SWE",
+        )
+
+        result = await nodes.parallel_research_node(state)
+
+        assert result["current_stage"] == "synthesizing"
+        assert "job_company_research" in result  # surviving researcher merged
+
+    def test_synthesis_falls_back_to_plain_text(self, mock_tools):
+        """When the structured call fails, synthesis still advances using a free-text summary."""
+        from apps.api.research_agents.deep_research.nodes import create_research_nodes
+
+        structured = MagicMock()
+        structured.invoke = MagicMock(side_effect=RuntimeError("schema unsupported"))
+        plain = MagicMock()
+        plain.content = "Plain synthesis text"
+        model = MagicMock()
+        model.with_structured_output = MagicMock(return_value=structured)
+        model.invoke = MagicMock(return_value=plain)
+        model.bind_tools = MagicMock(return_value=model)
+
+        nodes = create_research_nodes(research_model=model, report_model=model, tools=mock_tools)
+        state = create_initial_state(job_url="https://example.com/job", company_name="Acme", job_title="SWE")
+
+        result = nodes.synthesis_node(state)
+
+        assert result["current_stage"] == "generating_recommendations"
+        assert result["positioning_strategy"] == "Plain synthesis text"
+
+    def test_synthesis_advances_even_when_all_calls_fail(self, mock_tools):
+        """Both structured and plain synthesis failing still advances the stage (no dead-end)."""
+        from apps.api.research_agents.deep_research.nodes import create_research_nodes
+
+        structured = MagicMock()
+        structured.invoke = MagicMock(side_effect=RuntimeError("schema down"))
+        model = MagicMock()
+        model.with_structured_output = MagicMock(return_value=structured)
+        model.invoke = MagicMock(side_effect=RuntimeError("model down"))
+        model.bind_tools = MagicMock(return_value=model)
+
+        nodes = create_research_nodes(research_model=model, report_model=model, tools=mock_tools)
+        state = create_initial_state(job_url="https://example.com/job")
+
+        result = nodes.synthesis_node(state)
+
+        assert result["current_stage"] == "generating_recommendations"
+
+    def test_execute_runs_tool_loop_counts_queries_and_extracts_urls(self, mock_tools):
+        """The tool-calling loop runs a search tool, counts the query, and captures the URL."""
+        from apps.api.research_agents.deep_research.nodes import create_research_nodes
+
+        first = MagicMock()
+        first.tool_calls = [{"name": "exa_discover", "args": {"query": "x"}, "id": "t1"}]
+        first.content = ""
+        second = MagicMock()
+        second.tool_calls = []
+        second.content = "done"
+
+        model = MagicMock()
+        model.bind_tools = MagicMock(return_value=model)
+        model.invoke = MagicMock(side_effect=[first, second, second])
+
+        nodes = create_research_nodes(research_model=model, report_model=model, tools=mock_tools)
+        nodes.tool_registry["exa_discover"].invoke = MagicMock(return_value="see https://example.com/p")
+
+        result = nodes._execute_sub_agent_research("prompt", ["exa_discover"], output_schema=None)
+
+        assert result["queries_used"] == 1  # exa_discover counts; think_tool would not
+        assert "https://example.com/p" in result["sources"]
+        assert result["summary"] == "done"
+
+    @pytest.mark.asyncio
+    async def test_research_threads_source_resume_to_drafts(self, mock_tools, monkeypatch):
+        """End-to-end: source_resume reaches the drafter prompt and produces resume_drafts."""
+        from apps.api.research_agents.deep_research import DeepResearchAgent, DeepResearchConfig
+        from apps.api.research_agents.deep_research import graph as graph_mod
+
+        captured: list[str] = []
+
+        class FakeResp:
+            content = "generated resume text"
+            tool_calls: list = []
+
+        class FakeStructured:
+            def __init__(self, schema):
+                self._schema = schema
+
+            def invoke(self, _messages):
+                return self._schema()
+
+        class FakeModel:
+            def bind_tools(self, _tools):
+                return self
+
+            def with_structured_output(self, schema):
+                return FakeStructured(schema)
+
+            def invoke(self, messages):
+                captured.append(" ".join(str(getattr(m, "content", "")) for m in messages))
+                return FakeResp()
+
+        monkeypatch.setattr(graph_mod, "ChatOpenAI", lambda **kwargs: FakeModel())
+        monkeypatch.setattr(graph_mod, "create_research_tools", lambda **kwargs: mock_tools)
+
+        config = DeepResearchConfig(openai_api_key="k", exa_api_key="k", tavily_api_key="k", num_resume_variants=1)
+        agent = DeepResearchAgent(config)
+
+        result = await agent.research(
+            job_url="https://example.com/job",
+            company_name="Acme",
+            job_title="SWE",
+            source_resume="UNIQUE_RESUME_MARKER_12345",
+        )
+
+        assert len(result["resume_drafts"]) >= 1
+        assert any("UNIQUE_RESUME_MARKER_12345" in prompt for prompt in captured)
+
 
 class TestDeepResearchWorkflow:
     """Tests for deep research Temporal workflow."""

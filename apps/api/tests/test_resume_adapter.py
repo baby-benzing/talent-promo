@@ -107,11 +107,29 @@ class TestDeepResultEndpoint:
             assert resp.status_code == 200
             assert resp.json()["status"] == "running"
 
+    def test_failed_status_returns_failed(self):
+        with patch("routers.research_agent.get_deep_temporal_client") as mock_get:
+            mock_client = AsyncMock()
+            mock_get.return_value = mock_client
+            handle = AsyncMock()
+            desc = MagicMock()
+            desc.status.name = "FAILED"
+            handle.describe = AsyncMock(return_value=desc)
+            mock_client.get_workflow_handle = MagicMock(return_value=handle)
+
+            resp = client.get("/api/research-agent/deep-result/deep-research-x")
+
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["status"] == "failed"
+            assert "FAILED" in (data["error"] or "")
+
     def test_not_found_returns_404(self):
         with patch("routers.research_agent.get_deep_temporal_client") as mock_get:
             mock_client = AsyncMock()
             mock_get.return_value = mock_client
-            mock_client.get_workflow_handle.side_effect = Exception("nope")
+            # get_workflow_handle is synchronous — use MagicMock (not the auto AsyncMock).
+            mock_client.get_workflow_handle = MagicMock(side_effect=Exception("nope"))
 
             resp = client.get("/api/research-agent/deep-result/nonexistent")
 

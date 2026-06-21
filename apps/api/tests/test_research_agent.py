@@ -151,8 +151,9 @@ def test_research_agent_workflow_not_found() -> None:
         mock_client = AsyncMock()
         mock_get_client.return_value = mock_client
 
-        # Mock workflow handle that doesn't exist
-        mock_client.get_workflow_handle.side_effect = Exception("Workflow not found")
+        # Mock workflow handle that doesn't exist. get_workflow_handle is synchronous, so use
+        # MagicMock (not the auto AsyncMock, which leaks an un-awaited coroutine).
+        mock_client.get_workflow_handle = MagicMock(side_effect=Exception("Workflow not found"))
 
         response = client.get("/api/research-agent/status/nonexistent-id")
 
@@ -225,3 +226,35 @@ def test_research_result_schema_validation() -> None:
             skills=["Skill 1"],
             company_context=None,
         )
+
+
+def test_deep_analyze_forwards_source_resume() -> None:
+    """The load-bearing seam: /deep-analyze must place source_resume on the workflow request."""
+    with patch("routers.research_agent.get_deep_temporal_client") as mock_get_client:
+        mock_client = AsyncMock()
+        mock_get_client.return_value = mock_client
+        mock_client.start_workflow = AsyncMock()
+
+        response = client.post(
+            "/api/research-agent/deep-analyze",
+            json={
+                "job_url": "https://example.com/jobs/9",
+                "source_resume": "ALEX MORGAN\nEngineer",
+                "company_name": "Acme",
+                "job_title": "SWE",
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "running"
+
+        # The workflow request is the 2nd positional arg to start_workflow.
+        workflow_request = mock_client.start_workflow.call_args.args[1]
+        assert workflow_request.source_resume == "ALEX MORGAN\nEngineer"
+        assert workflow_request.job_url == "https://example.com/jobs/9"
+
+
+def test_deep_analyze_requires_job_url() -> None:
+    """Missing/empty job_url is a 422 (validation) at the API boundary."""
+    response = client.post("/api/research-agent/deep-analyze", json={"source_resume": "x"})
+    assert response.status_code == 422

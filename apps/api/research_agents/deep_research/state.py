@@ -36,6 +36,7 @@ class JobAndCompanyResearch(TypedDict):
 
     job_title: str
     company_name: str
+    summary: str
     job_requirements: list[str]
     job_responsibilities: list[str]
     required_skills: list[str]
@@ -52,6 +53,7 @@ class JobAndCompanyResearch(TypedDict):
 class SimilarHireResearch(TypedDict):
     """Output from similar_hire_researcher sub-agent."""
 
+    summary: str
     recent_hires: list[dict]  # List of {name, title, background, source}
     common_backgrounds: list[str]
     common_skills: list[str]
@@ -95,6 +97,7 @@ class ResearchState(TypedDict):
         "researching_similar_hires",
         "synthesizing",
         "generating_recommendations",
+        "drafting_resumes",
         "complete",
     ]
 

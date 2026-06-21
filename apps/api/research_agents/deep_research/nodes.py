@@ -11,6 +11,7 @@ Implements:
 
 import asyncio
 import logging
+import re
 from typing import Any, cast
 
 from apps.api.research_agents.deep_research.prompts import (
@@ -54,6 +55,39 @@ class SynthesisResult(BaseModel):
     tailored_recommendations: list[str] = Field(
         default_factory=list, description="Concrete, actionable resume-tailoring recommendations"
     )
+
+
+# Per-sub-agent extraction schemas. The final research step uses with_structured_output with
+# these to populate the typed research fields (cost-neutral: it replaces the plain summary call).
+class CandidateExtract(BaseModel):
+    summary: str = ""
+    current_title: str = ""
+    current_company: str = ""
+    experiences: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    education: list[str] = Field(default_factory=list)
+    achievements: list[str] = Field(default_factory=list)
+
+
+class JobCompanyExtract(BaseModel):
+    summary: str = ""
+    requirements: list[str] = Field(default_factory=list)
+    responsibilities: list[str] = Field(default_factory=list)
+    required_skills: list[str] = Field(default_factory=list)
+    preferred_skills: list[str] = Field(default_factory=list)
+    company_overview: str = ""
+    company_culture: str = ""
+    recent_news: list[str] = Field(default_factory=list)
+    industry_context: str = ""
+    what_they_look_for: str = ""
+
+
+class SimilarHireExtract(BaseModel):
+    summary: str = ""
+    recent_hires: list[str] = Field(default_factory=list)
+    common_backgrounds: list[str] = Field(default_factory=list)
+    common_skills: list[str] = Field(default_factory=list)
+    hiring_patterns: str = ""
 
 
 # Tool allow-lists per sub-agent. Every name MUST exist in the tool registry built by
@@ -203,13 +237,14 @@ class ResearchNodes:
             result = self._execute_sub_agent_research(
                 prompt=prompt,
                 tools_to_use=CANDIDATE_PROFILE_TOOLS,
+                output_schema=CandidateExtract,
             )
 
             # Parse result into structured output
             research_output = CandidateProfileResearch(
                 name=candidate_name,
-                current_title="",  # Extracted from research
-                current_company="",
+                current_title=result.get("current_title", ""),
+                current_company=result.get("current_company", ""),
                 summary=result.get("summary", ""),
                 work_experience=result.get("experiences", []),
                 skills=result.get("skills", []),
@@ -264,12 +299,14 @@ class ResearchNodes:
             result = self._execute_sub_agent_research(
                 prompt=prompt,
                 tools_to_use=JOB_AND_COMPANY_TOOLS,
+                output_schema=JobCompanyExtract,
             )
 
             # Parse result into structured output
             research_output = JobAndCompanyResearch(
                 job_title=job_title,
                 company_name=company_name,
+                summary=result.get("summary", ""),
                 job_requirements=result.get("requirements", []),
                 job_responsibilities=result.get("responsibilities", []),
                 required_skills=result.get("required_skills", []),
@@ -328,10 +365,12 @@ class ResearchNodes:
             result = self._execute_sub_agent_research(
                 prompt=prompt,
                 tools_to_use=SIMILAR_HIRE_TOOLS,
+                output_schema=SimilarHireExtract,
             )
 
             # Parse result into structured output
             research_output = SimilarHireResearch(
+                summary=result.get("summary", ""),
                 recent_hires=result.get("recent_hires", []),
                 common_backgrounds=result.get("common_backgrounds", []),
                 common_skills=result.get("common_skills", []),
@@ -511,7 +550,8 @@ class ResearchNodes:
             return {
                 "final_report": final_report,
                 "report_sections": sections,
-                "current_stage": "complete",
+                # resume_drafter runs next and sets the terminal 'complete' stage.
+                "current_stage": "drafting_resumes",
                 "research_findings_count": len(sections),
                 "messages": [AIMessage(content="Final report generated successfully.")],
             }
@@ -520,7 +560,7 @@ class ResearchNodes:
             logger.error(f"Report generation failed: {e}")
             return {
                 "final_report": f"Error generating report: {e}",
-                "current_stage": "complete",
+                "current_stage": "drafting_resumes",
                 "messages": [AIMessage(content=f"Report generation failed: {e}")],
             }
 
@@ -586,91 +626,101 @@ class ResearchNodes:
     # HELPER METHODS
     # =========================================================================
 
+    # Web-search/fetch tools that count toward the query budget (think_tool does not).
+    _SEARCH_TOOLS = {
+        "exa_discover",
+        "exa_linkedin_discover",
+        "exa_find_similar",
+        "exa_get_highlights",
+        "exa_linkedin_preview",
+        "exa_get_contents",
+        "tavily_deep_search",
+    }
+
+    @staticmethod
+    def _extract_urls(tool_args: Any, tool_result: Any) -> list[str]:
+        """Best-effort source URLs from a tool call's args + result text."""
+        urls: list[str] = []
+        if isinstance(tool_args, dict):
+            for key in ("url", "urls"):
+                value = tool_args.get(key)
+                if isinstance(value, str):
+                    urls.append(value)
+                elif isinstance(value, list):
+                    urls.extend(item for item in value if isinstance(item, str))
+        urls.extend(re.findall(r"https?://[^\s)\]]+", str(tool_result)))
+        return urls
+
     def _execute_sub_agent_research(
         self,
         prompt: str,
         tools_to_use: list[str],
+        output_schema: type[BaseModel] | None = None,
     ) -> dict[str, Any]:
-        """Execute research using specified tools.
+        """Run the tool-calling research loop, then a final extraction.
 
-        Returns dict with research results and metadata.
+        If output_schema is given, the final step uses with_structured_output to populate
+        typed fields (cost-neutral: it replaces the plain summary call); otherwise it returns
+        a free-text summary. Returns a dict with the research fields + raw_content/sources/
+        queries_used metadata.
         """
-        # Filter tools
-        available_tools = [self.tool_registry[name] for name in tools_to_use if name in self.tool_registry]
+        from langchain_core.messages import ToolMessage
 
-        # Bind tools to model
+        available_tools = [self.tool_registry[name] for name in tools_to_use if name in self.tool_registry]
         model_with_tools = self.research_model.bind_tools(available_tools)
 
-        # Create messages
-        messages = [
+        messages: list[Any] = [
             SystemMessage(content=prompt),
             HumanMessage(content="Begin your research. Use the available tools to gather information."),
         ]
 
-        raw_results = []
+        raw_results: list[dict[str, Any]] = []
         queries_used = 0
-        sources = []
+        sources: list[str] = []
 
-        # Iterative tool calling loop
         for _ in range(self.max_searches_per_agent):
             response = model_with_tools.invoke(messages)
             messages.append(response)
-
-            # Check for tool calls
             if not response.tool_calls:
                 break
 
-            # Execute tool calls
             for tool_call in response.tool_calls:
                 tool_name = tool_call["name"]
                 tool_args = tool_call["args"]
-
-                if tool_name in self.tool_registry:
-                    try:
-                        tool_result = self.tool_registry[tool_name].invoke(tool_args)
-                        raw_results.append(
-                            {
-                                "tool": tool_name,
-                                "args": tool_args,
-                                "result": tool_result,
-                            }
-                        )
+                if tool_name not in self.tool_registry:
+                    continue
+                try:
+                    tool_result = self.tool_registry[tool_name].invoke(tool_args)
+                    raw_results.append({"tool": tool_name, "args": tool_args, "result": tool_result})
+                    if tool_name in self._SEARCH_TOOLS:
                         queries_used += 1
+                    sources.extend(self._extract_urls(tool_args, tool_result))
+                    messages.append(ToolMessage(content=str(tool_result), tool_call_id=tool_call["id"]))
+                except Exception as e:
+                    logger.error(f"Tool {tool_name} failed: {e}")
+                    messages.append(ToolMessage(content=f"Error: {e}", tool_call_id=tool_call["id"]))
 
-                        # Extract URLs as sources
-                        if "url" in str(tool_args).lower():
-                            sources.append(str(tool_args))
-
-                        # Add tool result to messages
-                        from langchain_core.messages import ToolMessage
-
-                        messages.append(
-                            ToolMessage(
-                                content=str(tool_result),
-                                tool_call_id=tool_call["id"],
-                            )
-                        )
-
-                    except Exception as e:
-                        logger.error(f"Tool {tool_name} failed: {e}")
-                        from langchain_core.messages import ToolMessage
-
-                        messages.append(
-                            ToolMessage(
-                                content=f"Error: {e}",
-                                tool_call_id=tool_call["id"],
-                            )
-                        )
-
-        # Get final summary from model
-        final_response = self.research_model.invoke(messages)
-
-        return {
-            "summary": str(final_response.content),
-            "raw_content": "\n\n".join([r["result"] for r in raw_results]),
-            "sources": sources,
+        result: dict[str, Any] = {
+            "raw_content": "\n\n".join(str(r["result"]) for r in raw_results),
+            "sources": list(dict.fromkeys(sources)),  # dedupe, preserve order
             "queries_used": queries_used,
         }
+
+        # Final extraction: structured (typed fields) when a schema is given, else free text.
+        if output_schema is not None:
+            try:
+                structured = cast(BaseModel, self.research_model.with_structured_output(output_schema).invoke(messages))
+                data = structured.model_dump()
+                if not isinstance(data, dict):
+                    raise TypeError("structured output is not a mapping")
+                result.update(data)
+            except Exception as e:
+                logger.warning(f"Structured extraction failed ({e}); using free-text summary")
+                result["summary"] = str(self.research_model.invoke(messages).content)
+        else:
+            result["summary"] = str(self.research_model.invoke(messages).content)
+
+        return result
 
     def _mark_task_completed(
         self,
@@ -737,25 +787,37 @@ class ResearchNodes:
         }
 
     def _format_research_for_prompt(self, research: dict) -> str:
-        """Format research output for inclusion in prompts."""
+        """Format research output for inclusion in prompts.
+
+        Prefer the model's distilled summary; append a truncated raw_content as supporting
+        context. Falls back to key/value formatting when neither is present.
+        """
         if not research:
             return "No research available."
 
-        # Handle raw_content if available
-        if "raw_content" in research and research["raw_content"]:
-            return research["raw_content"][:5000]
+        parts: list[str] = []
+        summary = research.get("summary")
+        if summary:
+            parts.append(str(summary))
 
-        # Otherwise format as key-value pairs
-        parts = []
+        raw_content = research.get("raw_content")
+        if raw_content:
+            parts.append("Supporting research context:\n" + str(raw_content)[:4000])
+
+        if parts:
+            return "\n\n".join(parts)
+
+        # Otherwise format remaining fields as key-value pairs
+        kv = []
         for key, value in research.items():
-            if key == "raw_content":
+            if key in ("raw_content", "summary"):
                 continue
             if isinstance(value, list):
-                parts.append(f"**{key.replace('_', ' ').title()}**:\n" + "\n".join(f"- {v}" for v in value[:10]))
+                kv.append(f"**{key.replace('_', ' ').title()}**:\n" + "\n".join(f"- {v}" for v in value[:10]))
             elif value:
-                parts.append(f"**{key.replace('_', ' ').title()}**: {value}")
+                kv.append(f"**{key.replace('_', ' ').title()}**: {value}")
 
-        return "\n\n".join(parts) if parts else "No research available."
+        return "\n\n".join(kv) if kv else "No research available."
 
     def _build_research_summary(self, state: ResearchState) -> str:
         """Build comprehensive research summary for report."""

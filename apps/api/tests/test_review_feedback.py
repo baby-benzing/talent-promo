@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -69,39 +69,36 @@ def test_build_llm_payload_contains_exact_feedback_context() -> None:
     assert "Do not rewrite unrelated lines" in user_message
 
 
+def _settings_stub(
+    *,
+    fallback: bool = False,
+    anthropic_key: str = "",
+    anthropic_model: str = "claude-sonnet-4-6",
+) -> SimpleNamespace:
+    """Minimal stand-in for the central Settings used by get_revision_client."""
+    return SimpleNamespace(
+        allow_local_revision_fallback=fallback,
+        anthropic_api_key=anthropic_key,
+        anthropic_model=anthropic_model,
+    )
+
+
 def test_revision_client_selection_uses_anthropic_when_configured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("ALLOW_LOCAL_REVISION_FALLBACK", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
-    monkeypatch.setattr("review_feedback._env_files", lambda: [])
-
+    # No Anthropic key + no fallback -> misconfigured
+    monkeypatch.setattr("review_feedback.get_settings", lambda: _settings_stub())
     assert isinstance(get_revision_client(), MisconfiguredRevisionClient)
 
-    monkeypatch.setenv("ALLOW_LOCAL_REVISION_FALLBACK", "1")
+    # Local fallback enabled
+    monkeypatch.setattr("review_feedback.get_settings", lambda: _settings_stub(fallback=True))
     assert isinstance(get_revision_client(), LocalRevisionClient)
 
-    monkeypatch.delenv("ALLOW_LOCAL_REVISION_FALLBACK", raising=False)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    monkeypatch.setenv("ANTHROPIC_MODEL", "test-model")
-    assert isinstance(get_revision_client(), AnthropicRevisionClient)
-
-
-def test_revision_client_selection_reads_local_env_file(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text(
-        "ANTHROPIC_API_KEY=test-key-from-env-file\n" "ANTHROPIC_MODEL=test-model-from-env-file\n",
-        encoding="utf-8",
+    # Anthropic key configured
+    monkeypatch.setattr(
+        "review_feedback.get_settings",
+        lambda: _settings_stub(anthropic_key="test-key", anthropic_model="test-model"),
     )
-    monkeypatch.delenv("ALLOW_LOCAL_REVISION_FALLBACK", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
-    monkeypatch.setattr("review_feedback._env_files", lambda: [env_file])
-
     assert isinstance(get_revision_client(), AnthropicRevisionClient)
 
 
@@ -129,9 +126,7 @@ def test_rejects_invalid_line_range() -> None:
 def test_revision_endpoint_reports_missing_anthropic_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("ALLOW_LOCAL_REVISION_FALLBACK", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setattr("review_feedback._env_files", lambda: [])
+    monkeypatch.setattr("review_feedback.get_settings", lambda: _settings_stub())
 
     response = TestClient(app).post(
         "/resume/review-feedback/revision",

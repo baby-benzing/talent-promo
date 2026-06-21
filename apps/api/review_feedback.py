@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import os
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from config import get_settings
 
 FeedbackThreadStatus = Literal["open", "applied"]
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6"
@@ -264,14 +264,14 @@ _feedback_store = InMemoryFeedbackStore()
 
 
 def get_revision_client() -> ResumeRevisionClient:
-    if _get_env("ALLOW_LOCAL_REVISION_FALLBACK") == "1":
+    settings = get_settings()
+    if settings.allow_local_revision_fallback:
         return LocalRevisionClient()
 
-    api_key = _get_env("ANTHROPIC_API_KEY")
-    if api_key:
+    if settings.anthropic_api_key:
         return AnthropicRevisionClient(
-            api_key=api_key,
-            model=_get_env("ANTHROPIC_MODEL") or DEFAULT_ANTHROPIC_MODEL,
+            api_key=settings.anthropic_api_key,
+            model=settings.anthropic_model or DEFAULT_ANTHROPIC_MODEL,
         )
 
     return MisconfiguredRevisionClient()
@@ -440,60 +440,6 @@ def _normalize(value: str) -> str:
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-def _get_env(name: str) -> str | None:
-    value = os.getenv(name)
-    if value:
-        return value
-
-    for env_file in _env_files():
-        parsed_value = _read_env_file_value(env_file, name)
-        if parsed_value:
-            return parsed_value
-
-    return None
-
-
-def _env_files() -> list[Path]:
-    api_dir = Path(__file__).resolve().parent
-    root_dir = api_dir.parents[1]
-
-    return [
-        api_dir / ".env.local",
-        api_dir / ".env",
-        root_dir / ".env.local",
-        root_dir / ".env",
-    ]
-
-
-def _read_env_file_value(path: Path, name: str) -> str | None:
-    if not path.exists():
-        return None
-
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-
-    prefix = f"{name}="
-    export_prefix = f"export {name}="
-
-    for raw_line in lines:
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-
-        value: str | None = None
-        if line.startswith(prefix):
-            value = line[len(prefix) :]
-        elif line.startswith(export_prefix):
-            value = line[len(export_prefix) :]
-
-        if value is not None:
-            return value.strip().strip("\"'")
-
-    return None
 
 
 def _extract_anthropic_tool_input(

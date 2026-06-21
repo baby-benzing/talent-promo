@@ -71,12 +71,16 @@ async def get_deep_temporal_client() -> Client:
     """Get or create the cached Temporal client for deep-research endpoints (no plugin)."""
     global _deep_temporal_client
     if _deep_temporal_client is None:
+        from temporalio.contrib.pydantic import pydantic_data_converter
+
         from config import get_settings
 
         settings = get_settings()
         _deep_temporal_client = await Client.connect(
             settings.temporal_address,
             namespace=settings.temporal_namespace,
+            # Match the worker's converter (pydantic models in/out) and silence the warning.
+            data_converter=pydantic_data_converter,
         )
     return _deep_temporal_client
 
@@ -229,16 +233,19 @@ async def analyze_role(request: ResearchRequest) -> ResearchResponse:
     )
 
     try:
+        from config import get_settings
+
         # Get Temporal client
         client = await get_temporal_client()
 
-        # Start workflow (non-blocking)
+        # Start workflow (non-blocking). Use the same settings-driven task queue the worker
+        # listens on, so a TEMPORAL_TASK_QUEUE override can't strand the workflow.
         workflow_request = WorkflowResearchRequest(job_title=request.job_title, job_url=request.job_url)
         await client.start_workflow(
             ResearchWorkflow.run,
             workflow_request,
             id=workflow_id,
-            task_queue="research-task-queue",
+            task_queue=get_settings().temporal_task_queue,
         )
 
         logger.info(f"[{request_id}] Workflow started: {workflow_id}")
@@ -358,6 +365,8 @@ async def deep_analyze_role(request: DeepResearchRequest) -> DeepResearchRespons
     logger.info(f"[{request_id}] Starting Resume Tailor Pro workflow: {request.job_title} at {request.company_name}")
 
     try:
+        from config import get_settings
+
         # Reuse the cached deep-research client (no OpenAI Agents plugin on this path).
         client = await get_deep_temporal_client()
 
@@ -371,11 +380,12 @@ async def deep_analyze_role(request: DeepResearchRequest) -> DeepResearchRespons
             research_depth=request.research_depth,
             source_resume=request.source_resume,
         )
+        # Same settings-driven task queue the worker listens on (avoids queue drift).
         await client.start_workflow(
             DeepResearchWorkflow.run,
             workflow_request,
             id=workflow_id,
-            task_queue="research-task-queue",
+            task_queue=get_settings().temporal_task_queue,
         )
 
         logger.info(f"[{request_id}] Resume Tailor Pro workflow started: {workflow_id}")

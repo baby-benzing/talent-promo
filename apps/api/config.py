@@ -39,8 +39,13 @@ class Settings(BaseSettings):
 
     # OpenAI Configuration
     openai_api_key: str
-    openai_model: str = "gpt-5-mini"  # Default model with structured outputs support
+    openai_model: str = "gpt-5-mini"  # Default model for the legacy /analyze path
     openai_timeout: int = 60
+
+    # Anthropic Configuration (for the resume diff-review revision flow)
+    anthropic_api_key: str = ""  # Optional: required for /resume/review-feedback revisions
+    anthropic_model: str = "claude-sonnet-4-6"
+    allow_local_revision_fallback: bool = False  # If true, revisions work offline w/o Anthropic
 
     # Tavily Configuration (for deep research)
     tavily_api_key: str = ""  # Optional: Only required for deep research
@@ -51,6 +56,11 @@ class Settings(BaseSettings):
     # Deep Research Configuration
     max_research_queries: int = 25  # Maximum search queries per research session
     max_research_iterations: int = 3  # Maximum reflection/improvement iterations
+    # Models for the deep-research (resume tailoring) pipeline. Kept distinct from
+    # openai_model (which governs only the legacy /analyze path) because the deep pipeline
+    # passes a temperature param that some newer models reject.
+    deep_research_model: str = "gpt-4o"  # research + synthesis
+    deep_report_model: str = "gpt-4o-mini"  # report + resume drafting
 
     # Temporal Configuration
     temporal_address: str = "localhost:7233"  # Temporal server address

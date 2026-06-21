@@ -504,15 +504,24 @@ async def get_deep_result(workflow_id: str) -> DeepResultResponse:
         status_name = description.status.name if description.status else "UNKNOWN"
 
         if status_name == "COMPLETED":
-            result = await handle.result()
-            mapped = build_resume_versions(result.source_resume, result.result.resume_drafts)
-            return DeepResultResponse(
-                workflow_id=workflow_id,
-                status="completed",
-                stage="complete",
-                versions=[ResumeVersion(**v) for v in mapped["versions"]],
-                drafts=mapped["drafts"],
-            )
+            # Inner try: a completed-but-unmappable run is a 'failed' result, not a 404.
+            try:
+                result = await handle.result()
+                mapped = build_resume_versions(result.source_resume, result.result.resume_drafts)
+                return DeepResultResponse(
+                    workflow_id=workflow_id,
+                    status="completed",
+                    stage="complete",
+                    versions=[ResumeVersion(**v) for v in mapped["versions"]],
+                    drafts=mapped["drafts"],
+                )
+            except Exception as e:
+                logger.error(f"Failed to map completed deep result for {workflow_id}: {str(e)}")
+                return DeepResultResponse(
+                    workflow_id=workflow_id,
+                    status="failed",
+                    error=f"Result could not be read: {str(e)}",
+                )
         elif status_name == "RUNNING":
             return DeepResultResponse(workflow_id=workflow_id, status="running", stage="running")
         else:

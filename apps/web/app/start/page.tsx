@@ -1,9 +1,12 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type ChangeEvent, type FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { startDeepAnalysis } from "../lib/deepResearch";
+
+const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+const MAX_RESUME_CHARS = 50000;
 
 export default function StartPage() {
   const router = useRouter();
@@ -13,10 +16,35 @@ export default function StartPage() {
   const [jobTitle, setJobTitle] = useState("");
   const [linkedinUrl, setLinkedinUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const canSubmit =
-    sourceResume.trim().length > 0 && jobUrl.trim().length > 0 && !submitting;
+  const tooLong = sourceResume.length > MAX_RESUME_CHARS;
+  const canSubmit = sourceResume.trim().length > 0 && jobUrl.trim().length > 0 && !tooLong && !submitting;
+
+  const handleFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) {
+      return;
+    }
+    setUploading(true);
+    setError(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch(`${apiBaseUrl}/documents/parse`, { method: "POST", body: formData });
+      if (!response.ok) {
+        throw new Error(`Couldn't parse that file (${response.status}).`);
+      }
+      const data = (await response.json()) as { text?: string };
+      setSourceResume((data.text ?? "").slice(0, MAX_RESUME_CHARS));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't parse that file.");
+    } finally {
+      setUploading(false);
+      event.target.value = ""; // allow re-uploading the same file
+    }
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -34,8 +62,8 @@ export default function StartPage() {
         linkedinUrl: linkedinUrl.trim(),
       });
       router.push(`/?wf=${encodeURIComponent(workflowId)}`);
-    } catch {
-      setError("Couldn't start the tailoring run. Is the API running?");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't start the tailoring run. Is the API running?");
       setSubmitting(false);
     }
   };
@@ -65,18 +93,35 @@ export default function StartPage() {
           className="space-y-5 rounded-2xl border border-[var(--line)] bg-[var(--surface-tint)] p-6 shadow-[var(--sh-2)]"
         >
           <div>
-            <label className="mb-1 block text-sm font-medium text-[var(--ink-2)]" htmlFor="resume">
-              Your current resume <span className="text-[var(--red)]">*</span>
-            </label>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="block text-sm font-medium text-[var(--ink-2)]" htmlFor="resume">
+                Your current resume <span className="text-[var(--red)]">*</span>
+              </label>
+              <label className="cursor-pointer text-xs font-medium text-[var(--y-700)] underline underline-offset-2 hover:text-[var(--ink)]">
+                {uploading ? "Parsing…" : "Upload PDF/DOCX"}
+                <input
+                  type="file"
+                  accept=".pdf,.docx,.txt"
+                  className="hidden"
+                  onChange={handleFileUpload}
+                  disabled={uploading}
+                />
+              </label>
+            </div>
             <textarea
               id="resume"
               value={sourceResume}
               onChange={(event) => setSourceResume(event.target.value)}
-              placeholder="Paste your resume text here…"
+              placeholder="Paste your resume text here, or upload a file…"
               rows={12}
               className={`${fieldClass} resize-y font-mono`}
               required
             />
+            <div className="mt-1 flex justify-end">
+              <span className={`text-xs ${tooLong ? "text-[var(--red)]" : "text-[var(--muted)]"}`}>
+                {sourceResume.length.toLocaleString()} / {MAX_RESUME_CHARS.toLocaleString()}
+              </span>
+            </div>
           </div>
 
           <div>

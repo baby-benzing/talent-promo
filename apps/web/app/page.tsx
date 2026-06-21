@@ -3,6 +3,8 @@
 import type { MouseEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { fetchDeepResult } from "./lib/deepResearch";
+
 type VersionId = string;
 type RawDiffKind = "context" | "added" | "removed";
 type SideBySideKind = "context" | "changed" | "added" | "removed";
@@ -805,6 +807,8 @@ export default function Home() {
   // deep-research backend's generated variants when a ?wf=<workflow_id> is present.
   const [versions, setVersions] = useState<ResumeVersion[]>(resumeVersions);
   const [genStatus, setGenStatus] = useState<"idle" | "running" | "completed" | "failed">("idle");
+  const [genError, setGenError] = useState<string | null>(null);
+  const [workflowId, setWorkflowId] = useState<string | null>(null);
   const diffRef = useRef<HTMLDivElement | null>(null);
 
   const baseVersion = versions.find((version) => version.id === baseVersionId);
@@ -868,43 +872,50 @@ export default function Home() {
     };
   }, []);
 
-  // When a workflow id is present (?wf=...), pull generated resume versions from the
-  // deep-research backend and feed them into the diff UI, driving the StageStrip.
+  // When a workflow id is present (?wf=...), poll the deep-research backend and feed the
+  // generated resume versions into the diff UI. Bounded by a wall-clock deadline + a
+  // consecutive-error cap with exponential backoff, so a bad/stuck link surfaces a failure
+  // instead of spinning forever.
   useEffect(() => {
-    const workflowId = new URLSearchParams(window.location.search).get("wf");
-    if (!workflowId) {
+    const wf = new URLSearchParams(window.location.search).get("wf");
+    setWorkflowId(wf);
+    if (!wf) {
       return;
     }
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const startedAt = Date.now();
+    const DEADLINE_MS = 15 * 60 * 1000; // give up after 15 minutes
+    const MAX_CONSECUTIVE_ERRORS = 5;
+    let delay = 2500;
+    let errorCount = 0;
+
+    const fail = (message: string) => {
+      setGenStatus("failed");
+      setGenError(message);
+    };
 
     const poll = async () => {
+      if (cancelled) {
+        return;
+      }
+      if (Date.now() - startedAt > DEADLINE_MS) {
+        fail("Timed out waiting for the tailoring run to finish.");
+        return;
+      }
       try {
-        const response = await fetch(
-          `${apiBaseUrl}/api/research-agent/deep-result/${encodeURIComponent(workflowId)}`,
-        );
-        if (!response.ok) {
-          throw new Error(`deep-result ${response.status}`);
-        }
-        const data = (await response.json()) as {
-          status: "running" | "completed" | "failed";
-          versions?: ResumeVersion[];
-          drafts?: Record<string, string>;
-        };
+        const data = await fetchDeepResult(wf);
         if (cancelled) {
           return;
         }
+        errorCount = 0;
 
         if (data.status === "completed" && data.versions && data.versions.length > 0) {
           const fetchedVersions = data.versions;
           setVersions(fetchedVersions);
           setVersionDrafts(
-            data.drafts ??
-              fetchedVersions.reduce<Record<VersionId, string>>(
-                (acc, version) => ({ ...acc, [version.id]: version.text }),
-                {},
-              ),
+            data.drafts ?? Object.fromEntries(fetchedVersions.map((version) => [version.id, version.text])),
           );
           const firstGenerated = fetchedVersions.find((version) => version.id !== "original");
           setBaseVersionId("original");
@@ -914,18 +925,24 @@ export default function Home() {
         }
 
         if (data.status === "failed") {
-          setGenStatus("failed");
+          fail(data.error ?? "The tailoring run failed.");
           return;
         }
 
         setGenStatus("running");
-        timer = setTimeout(poll, 2500);
+        delay = 2500;
+        timer = setTimeout(poll, delay);
       } catch {
-        if (!cancelled) {
-          // Transient errors (workflow not yet visible, brief network blips) shouldn't
-          // kill the poll loop — back off and retry.
-          timer = setTimeout(poll, 4000);
+        if (cancelled) {
+          return;
         }
+        errorCount += 1;
+        if (errorCount >= MAX_CONSECUTIVE_ERRORS) {
+          fail("Lost connection to the tailoring service.");
+          return;
+        }
+        delay = Math.min(delay * 2, 30000); // exponential backoff, capped at 30s
+        timer = setTimeout(poll, delay);
       }
     };
 
@@ -1154,7 +1171,48 @@ export default function Home() {
         </div>
       </header>
 
-      <StageStrip currentStage={genStatus === "running" ? 1 : 3} />
+      <StageStrip
+        currentStage={genStatus === "completed" ? 3 : genStatus === "idle" ? 0 : 1}
+      />
+
+      {workflowId && genStatus === "running" ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[rgba(251,247,236,0.96)] px-5 backdrop-blur-sm">
+          <div className="flex max-w-md flex-col items-center gap-4 text-center">
+            <div className="h-10 w-10 animate-spin rounded-full border-2 border-[var(--line)] border-t-[var(--y-500)]" />
+            <h2 className="text-xl font-semibold text-[var(--ink)]">Tailoring your resume&hellip;</h2>
+            <p className="text-sm text-[var(--ink-3)]">
+              We&apos;re researching the role and drafting tailored versions. This usually takes a few
+              minutes &mdash; the diff will appear here when it&apos;s ready.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {workflowId && genStatus === "failed" ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[rgba(251,247,236,0.96)] px-5 backdrop-blur-sm">
+          <div className="flex max-w-md flex-col items-center gap-4 text-center">
+            <h2 className="text-xl font-semibold text-[var(--red)]">We couldn&apos;t finish that run</h2>
+            <p className="text-sm text-[var(--ink-3)]">{genError ?? "Something went wrong."}</p>
+            <a
+              href="/start"
+              className="inline-flex h-10 items-center rounded-lg bg-[var(--y-500)] px-4 text-sm font-semibold text-[var(--ink)] shadow-[var(--sh-yellow)] transition hover:bg-[var(--y-400)]"
+            >
+              Start a new run
+            </a>
+          </div>
+        </div>
+      ) : null}
+
+      {genStatus === "idle" ? (
+        <section className="border-b border-[var(--y-200)] bg-[var(--y-50)]">
+          <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-5 py-2.5 text-sm text-[var(--y-700)]">
+            <span>Sample preview &mdash; this is demo data, not a real resume.</span>
+            <a href="/start" className="font-medium underline underline-offset-2 hover:text-[var(--ink)]">
+              Tailor your resume &rarr;
+            </a>
+          </div>
+        </section>
+      ) : null}
 
       <section className="border-b border-[var(--line)] bg-[var(--surface-tint)]">
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-5 py-5 lg:flex-row lg:items-start lg:justify-between">

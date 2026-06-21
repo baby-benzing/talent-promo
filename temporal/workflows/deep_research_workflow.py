@@ -67,6 +67,7 @@ class DeepResearchWorkflowResult(BaseModel):
     candidate_name: str = ""
     company_name: str
     job_title: str
+    source_resume: str = ""
     result: DeepResearchResult
 
 
@@ -180,5 +181,6 @@ class DeepResearchWorkflow:
             candidate_name=request.candidate_name,
             company_name=request.company_name,
             job_title=request.job_title,
+            source_resume=request.source_resume,
             result=research_result,
         )

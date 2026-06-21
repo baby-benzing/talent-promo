@@ -186,6 +186,26 @@ class DeepResearchStatusResponse(BaseModel):
     error: str | None = None
 
 
+class ResumeVersion(BaseModel):
+    """A resume version for the diff-review UI (original or a tailored variant)."""
+
+    id: str
+    label: str
+    summary: str
+    text: str
+
+
+class DeepResultResponse(BaseModel):
+    """UI-shaped result: resume versions ready for the diff-review screen."""
+
+    workflow_id: str
+    status: str  # "running" | "completed" | "failed"
+    stage: str | None = None
+    versions: list[ResumeVersion] = Field(default_factory=list)
+    drafts: dict[str, str] = Field(default_factory=dict)
+    error: str | None = None
+
+
 @router.post("/analyze", response_model=ResearchResponse)
 async def analyze_role(request: ResearchRequest) -> ResearchResponse:
     """
@@ -453,4 +473,45 @@ async def get_deep_workflow_status(workflow_id: str) -> DeepResearchStatusRespon
 
     except Exception as e:
         logger.error(f"[{request_id}] Failed to get deep research workflow status: {str(e)}")
+        raise HTTPException(status_code=404, detail=f"Workflow not found or error: {str(e)}")
+
+
+@router.get("/deep-result/{workflow_id}", response_model=DeepResultResponse)
+async def get_deep_result(workflow_id: str) -> DeepResultResponse:
+    """UI-shaped result for the resume diff-review screen.
+
+    Returns resume versions (original + tailored variants) and a draft-text map once the
+    workflow completes; returns status="running" while in progress so the UI can poll, and
+    status="failed" otherwise. This keeps /deep-status (raw research result) stable while
+    giving the frontend a shape it can render directly.
+    """
+    from resume_adapter import build_resume_versions
+
+    try:
+        client = await get_deep_temporal_client()
+        handle = client.get_workflow_handle(workflow_id)
+        description = await handle.describe()
+        status_name = description.status.name if description.status else "UNKNOWN"
+
+        if status_name == "COMPLETED":
+            result = await handle.result()
+            mapped = build_resume_versions(result.source_resume, result.result.resume_drafts)
+            return DeepResultResponse(
+                workflow_id=workflow_id,
+                status="completed",
+                stage="complete",
+                versions=[ResumeVersion(**v) for v in mapped["versions"]],
+                drafts=mapped["drafts"],
+            )
+        elif status_name == "RUNNING":
+            return DeepResultResponse(workflow_id=workflow_id, status="running", stage="running")
+        else:
+            return DeepResultResponse(
+                workflow_id=workflow_id,
+                status="failed",
+                error=f"Workflow status: {status_name}",
+            )
+
+    except Exception as e:
+        logger.error(f"Failed to get deep result for {workflow_id}: {str(e)}")
         raise HTTPException(status_code=404, detail=f"Workflow not found or error: {str(e)}")

@@ -3,8 +3,6 @@
 import type { MouseEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { startDeepAnalysis } from "./lib/deepResearch";
-
 type VersionId = string;
 type RawDiffKind = "context" | "added" | "removed";
 type SideBySideKind = "context" | "changed" | "added" | "removed";
@@ -942,22 +940,9 @@ export default function Home() {
     };
   }, []);
 
-  const handleRegenerate = async () => {
-    const jobUrl = window.prompt("Paste the target job posting URL to tailor against:");
-    if (!jobUrl) {
-      return;
-    }
-    try {
-      setGenStatus("running");
-      const { workflowId } = await startDeepAnalysis({
-        jobUrl,
-        sourceResume: versionDrafts["original"] ?? originalResume,
-      });
-      // Bind the page to this run; the ?wf= effect picks up the new workflow after reload.
-      window.location.search = `?wf=${encodeURIComponent(workflowId)}`;
-    } catch {
-      setGenStatus("failed");
-    }
+  const handleRegenerate = () => {
+    // Start a fresh tailoring run from the intake screen.
+    window.location.href = "/start";
   };
 
   const clearSelection = () => {
@@ -1254,7 +1239,7 @@ export default function Home() {
                 strokeWidth="1.4"
               />
             </svg>
-            {genStatus === "running" ? "Generating…" : "Regenerate whole resume"}
+            {genStatus === "running" ? "Generating…" : "Start a new run"}
           </button>
         </div>
       </section>

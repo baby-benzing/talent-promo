@@ -224,6 +224,36 @@ class TestResearchNodes:
         # The mock model returns content with no tool calls, so research outputs are produced
         assert "job_company_research" in result
 
+    def test_synthesis_uses_structured_output(self, mock_tools):
+        """synthesis_node populates skill_alignment/recommendations from forced-schema output."""
+        from apps.api.research_agents.deep_research.nodes import (
+            SkillAlignmentResult,
+            SynthesisResult,
+            create_research_nodes,
+        )
+
+        structured = SynthesisResult(
+            skill_alignment=SkillAlignmentResult(matched=["Python"], gaps=["Go"], transferable=["Java"]),
+            positioning_strategy="Lead with backend systems depth.",
+            tailored_recommendations=["Emphasize Python platform work"],
+        )
+        structured_runnable = MagicMock()
+        structured_runnable.invoke = MagicMock(return_value=structured)
+
+        model = MagicMock()
+        model.with_structured_output = MagicMock(return_value=structured_runnable)
+        model.bind_tools = MagicMock(return_value=model)
+
+        nodes = create_research_nodes(research_model=model, report_model=model, tools=mock_tools)
+        state = create_initial_state(job_url="https://example.com/job", company_name="Acme", job_title="SWE")
+
+        result = nodes.synthesis_node(state)
+
+        assert result["skill_alignment"] == {"matched": ["Python"], "gaps": ["Go"], "transferable": ["Java"]}
+        assert result["tailored_recommendations"] == ["Emphasize Python platform work"]
+        assert result["positioning_strategy"] == "Lead with backend systems depth."
+        assert result["current_stage"] == "generating_recommendations"
+
     def test_resume_drafter_produces_variants(self, mock_model, mock_tools):
         """resume_drafter_node should emit one well-shaped draft per requested variant."""
         from apps.api.research_agents.deep_research.nodes import create_research_nodes

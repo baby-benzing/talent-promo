@@ -11,7 +11,7 @@ Implements:
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, cast
 
 from apps.api.research_agents.deep_research.prompts import (
     CANDIDATE_PROFILE_RESEARCHER_PROMPT,
@@ -33,8 +33,27 @@ from apps.api.research_agents.deep_research.state import (
 )
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+
+class SkillAlignmentResult(BaseModel):
+    """Structured skill alignment extracted during synthesis."""
+
+    matched: list[str] = Field(default_factory=list, description="Candidate skills that directly match the job")
+    gaps: list[str] = Field(default_factory=list, description="Required skills the candidate appears to lack")
+    transferable: list[str] = Field(default_factory=list, description="Adjacent skills to position as relevant")
+
+
+class SynthesisResult(BaseModel):
+    """Structured output of the synthesis step (replaces brittle regex extraction)."""
+
+    skill_alignment: SkillAlignmentResult = Field(default_factory=SkillAlignmentResult)
+    positioning_strategy: str = Field(default="", description="2-4 sentence positioning strategy")
+    tailored_recommendations: list[str] = Field(
+        default_factory=list, description="Concrete, actionable resume-tailoring recommendations"
+    )
 
 
 # Tool allow-lists per sub-agent. Every name MUST exist in the tool registry built by
@@ -419,34 +438,42 @@ class ResearchNodes:
             similar_hire_research=similar_hire_summary,
         )
 
+        messages = [
+            SystemMessage(content=RESUME_TAILOR_PRO_SYSTEM_PROMPT.format(date=get_today_str())),
+            HumanMessage(content=synthesis_prompt),
+        ]
+
         try:
-            # Generate synthesis
-            messages = [
-                SystemMessage(content=RESUME_TAILOR_PRO_SYSTEM_PROMPT.format(date=get_today_str())),
-                HumanMessage(content=synthesis_prompt),
-            ]
-
-            response = self.research_model.invoke(messages)
-            synthesis_content = str(response.content)
-
-            # Extract skill alignment and recommendations
-            skill_alignment = self._extract_skill_alignment(synthesis_content)
-            recommendations = self._extract_recommendations(synthesis_content)
+            # Forced-schema output: the model returns a typed SynthesisResult, so skill
+            # alignment + recommendations are real structured data (not regex-scraped text).
+            structured_model = self.research_model.with_structured_output(SynthesisResult)
+            result = cast(SynthesisResult, structured_model.invoke(messages))
 
             return {
-                "skill_alignment": skill_alignment,
-                "positioning_strategy": synthesis_content,
-                "tailored_recommendations": recommendations,
+                "skill_alignment": result.skill_alignment.model_dump(),
+                "positioning_strategy": result.positioning_strategy,
+                "tailored_recommendations": result.tailored_recommendations,
                 "current_stage": "generating_recommendations",
                 "messages": [AIMessage(content="Synthesis complete. Generating final report.")],
             }
 
         except Exception as e:
-            logger.error(f"Synthesis failed: {e}")
-            return {
-                "current_stage": "generating_recommendations",
-                "messages": [AIMessage(content=f"Synthesis had issues: {e}")],
-            }
+            logger.error(f"Structured synthesis failed: {e}; falling back to plain synthesis")
+            # Graceful fallback so the pipeline still produces drafts even if the model
+            # can't satisfy the schema: capture the free-text positioning at least.
+            try:
+                response = self.research_model.invoke(messages)
+                return {
+                    "positioning_strategy": str(response.content),
+                    "current_stage": "generating_recommendations",
+                    "messages": [AIMessage(content="Synthesis complete (unstructured fallback).")],
+                }
+            except Exception as inner:
+                logger.error(f"Synthesis fallback also failed: {inner}")
+                return {
+                    "current_stage": "generating_recommendations",
+                    "messages": [AIMessage(content=f"Synthesis had issues: {inner}")],
+                }
 
     # =========================================================================
     # REPORT GENERATION NODE
@@ -729,20 +756,6 @@ class ResearchNodes:
                 parts.append(f"**{key.replace('_', ' ').title()}**: {value}")
 
         return "\n\n".join(parts) if parts else "No research available."
-
-    def _extract_skill_alignment(self, synthesis: str) -> dict:
-        """Extract skill alignment from synthesis."""
-        # Simple extraction - in production, use structured output
-        return {
-            "matched": [],
-            "gaps": [],
-            "transferable": [],
-        }
-
-    def _extract_recommendations(self, synthesis: str) -> list[str]:
-        """Extract recommendations from synthesis."""
-        # Simple extraction - in production, use structured output
-        return []
 
     def _build_research_summary(self, state: ResearchState) -> str:
         """Build comprehensive research summary for report."""

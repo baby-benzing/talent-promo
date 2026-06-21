@@ -3,6 +3,8 @@
 import type { MouseEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { startDeepAnalysis } from "./lib/deepResearch";
+
 type VersionId = string;
 type RawDiffKind = "context" | "added" | "removed";
 type SideBySideKind = "context" | "changed" | "added" | "removed";
@@ -576,9 +578,7 @@ function OrchardMark({ size = 28 }: { size?: number }) {
   );
 }
 
-function StageStrip() {
-  const currentStage = 3;
-
+function StageStrip({ currentStage = 3 }: { currentStage?: number }) {
   return (
     <section className="border-b border-[var(--line)] bg-[linear-gradient(180deg,rgba(255,248,220,0.55),rgba(251,247,236,0))]">
       <div className="mx-auto flex w-full max-w-7xl items-center justify-center overflow-x-auto px-5 py-4">
@@ -803,14 +803,14 @@ export default function Home() {
   const [reviewThreads, setReviewThreads] = useState<ReviewThread[]>([]);
   const [feedbackRequests, setFeedbackRequests] = useState<FeedbackRequest[]>([]);
   const [versionMenu, setVersionMenu] = useState<VersionMenuId>(null);
+  // Resume versions shown in the diff UI. Seeded with demo data; replaced by the
+  // deep-research backend's generated variants when a ?wf=<workflow_id> is present.
+  const [versions, setVersions] = useState<ResumeVersion[]>(resumeVersions);
+  const [genStatus, setGenStatus] = useState<"idle" | "running" | "completed" | "failed">("idle");
   const diffRef = useRef<HTMLDivElement | null>(null);
 
-  const baseVersion = resumeVersions.find(
-    (version) => version.id === baseVersionId,
-  );
-  const compareVersion = resumeVersions.find(
-    (version) => version.id === compareVersionId,
-  );
+  const baseVersion = versions.find((version) => version.id === baseVersionId);
+  const compareVersion = versions.find((version) => version.id === compareVersionId);
   const baseText = versionDrafts[baseVersionId];
   const compareText = versionDrafts[compareVersionId];
   const stats = useMemo(
@@ -826,11 +826,11 @@ export default function Home() {
   );
   const versionOptions = useMemo(
     () =>
-      resumeVersions.map((version) => ({
+      versions.map((version) => ({
         ...version,
         edited: versionDrafts[version.id] !== version.text,
       })),
-    [versionDrafts],
+    [versions, versionDrafts],
   );
   const activeThreads = reviewThreads.filter(
     (thread) => thread.versionId === compareVersionId,
@@ -869,6 +869,96 @@ export default function Home() {
       mounted = false;
     };
   }, []);
+
+  // When a workflow id is present (?wf=...), pull generated resume versions from the
+  // deep-research backend and feed them into the diff UI, driving the StageStrip.
+  useEffect(() => {
+    const workflowId = new URLSearchParams(window.location.search).get("wf");
+    if (!workflowId) {
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const poll = async () => {
+      try {
+        const response = await fetch(
+          `${apiBaseUrl}/api/research-agent/deep-result/${encodeURIComponent(workflowId)}`,
+        );
+        if (!response.ok) {
+          throw new Error(`deep-result ${response.status}`);
+        }
+        const data = (await response.json()) as {
+          status: "running" | "completed" | "failed";
+          versions?: ResumeVersion[];
+          drafts?: Record<string, string>;
+        };
+        if (cancelled) {
+          return;
+        }
+
+        if (data.status === "completed" && data.versions && data.versions.length > 0) {
+          const fetchedVersions = data.versions;
+          setVersions(fetchedVersions);
+          setVersionDrafts(
+            data.drafts ??
+              fetchedVersions.reduce<Record<VersionId, string>>(
+                (acc, version) => ({ ...acc, [version.id]: version.text }),
+                {},
+              ),
+          );
+          const firstGenerated = fetchedVersions.find((version) => version.id !== "original");
+          setBaseVersionId("original");
+          setCompareVersionId(firstGenerated ? firstGenerated.id : "original");
+          setGenStatus("completed");
+          return; // done — stop polling
+        }
+
+        if (data.status === "failed") {
+          setGenStatus("failed");
+          return;
+        }
+
+        setGenStatus("running");
+        timer = setTimeout(poll, 2500);
+      } catch {
+        if (!cancelled) {
+          // Transient errors (workflow not yet visible, brief network blips) shouldn't
+          // kill the poll loop — back off and retry.
+          timer = setTimeout(poll, 4000);
+        }
+      }
+    };
+
+    setGenStatus("running");
+    void poll();
+
+    return () => {
+      cancelled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+    };
+  }, []);
+
+  const handleRegenerate = async () => {
+    const jobUrl = window.prompt("Paste the target job posting URL to tailor against:");
+    if (!jobUrl) {
+      return;
+    }
+    try {
+      setGenStatus("running");
+      const { workflowId } = await startDeepAnalysis({
+        jobUrl,
+        sourceResume: versionDrafts["original"] ?? originalResume,
+      });
+      // Bind the page to this run; the ?wf= effect picks up the new workflow after reload.
+      window.location.search = `?wf=${encodeURIComponent(workflowId)}`;
+    } catch {
+      setGenStatus("failed");
+    }
+  };
 
   const clearSelection = () => {
     window.getSelection()?.removeAllRanges();
@@ -1079,7 +1169,7 @@ export default function Home() {
         </div>
       </header>
 
-      <StageStrip />
+      <StageStrip currentStage={genStatus === "running" ? 1 : 3} />
 
       <section className="border-b border-[var(--line)] bg-[var(--surface-tint)]">
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-5 py-5 lg:flex-row lg:items-start lg:justify-between">
@@ -1145,7 +1235,11 @@ export default function Home() {
               value={compareVersionId}
             />
           </div>
-          <button className="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-medium text-[var(--ink-3)] transition hover:border-[var(--ink-3)] hover:text-[var(--ink)]" type="button">
+          <button
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-medium text-[var(--ink-3)] transition hover:border-[var(--ink-3)] hover:text-[var(--ink)]"
+            type="button"
+            onClick={handleRegenerate}
+          >
             <svg
               aria-hidden="true"
               className="h-3.5 w-3.5"
@@ -1160,7 +1254,7 @@ export default function Home() {
                 strokeWidth="1.4"
               />
             </svg>
-            Regenerate whole resume
+            {genStatus === "running" ? "Generating…" : "Regenerate whole resume"}
           </button>
         </div>
       </section>

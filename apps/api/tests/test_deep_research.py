@@ -3,7 +3,6 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from apps.api.research_agents.deep_research import DeepResearchAgent, DeepResearchConfig
 from apps.api.research_agents.deep_research.state import create_initial_state
 
@@ -350,10 +349,9 @@ class TestDeepResearchActivityErrors:
     async def test_missing_api_key_raises_non_retryable(self, monkeypatch):
         """A missing API key is deterministic — retrying can't help, so it must be
         non-retryable (this is what turned a fast failure into a ~6-min retry bomb)."""
+        from temporal.activities import deep_research_activities as acts
         from temporalio import activity
         from temporalio.exceptions import ApplicationError
-
-        from temporal.activities import deep_research_activities as acts
 
         class _Settings:
             openai_api_key = ""  # missing -> deterministic failure

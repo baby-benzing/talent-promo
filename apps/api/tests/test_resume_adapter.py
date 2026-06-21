@@ -15,14 +15,14 @@ if str(PROJECT_ROOT) not in sys.path:
 # Ensure config can load before importing the app
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-key-12345")
 
-from main import app  # noqa: E402
-from resume_adapter import build_resume_versions  # noqa: E402
-
 from temporal.workflows.deep_research_workflow import (  # type: ignore # noqa: E402
     DeepResearchResult,
     DeepResearchWorkflowResult,
     ResumeDraft,
 )
+
+from main import app  # noqa: E402
+from resume_adapter import build_resume_versions  # noqa: E402
 
 client = TestClient(app)
 

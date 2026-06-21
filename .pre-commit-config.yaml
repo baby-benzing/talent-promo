@@ -1,32 +1,35 @@
 repos:
-  # Ruff linter for Python
+  # Ruff linter + formatter for Python (apps/api). Config: apps/api/pyproject.toml
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.5.0
     hooks:
-      # Run the linter
       - id: ruff
         args: [--fix]
         files: ^apps/api/
-      # Run the formatter
       - id: ruff-format
         files: ^apps/api/
 
-  # MyPy type checking for Python
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.10.1
+  # The hooks below run against the repo's OWN toolchain so they match how the project is
+  # actually built and tested. Prerequisites:
+  #   - Python: a venv/ at the repo root with apps/api/requirements.txt installed
+  #   - Web:    `corepack prepare pnpm@9 --activate && pnpm install`
+  - repo: local
     hooks:
+      # MyPy must run from apps/api (the single import root) so bare imports like `config`
+      # and `resume_adapter` resolve and there is no "source file found twice" dual-path
+      # error. Uses the venv where the project's deps are installed.
       - id: mypy
-        files: ^apps/api/
-        additional_dependencies: [fastapi, pydantic, uvicorn]
+        name: mypy (apps/api)
+        entry: bash -c 'cd apps/api && ../../venv/bin/python -m mypy .'
+        language: system
+        files: ^apps/api/.*\.py$
+        pass_filenames: false
 
-  # ESLint for frontend (if needed)
-  - repo: https://github.com/pre-commit/mirrors-eslint
-    rev: v9.15.0
-    hooks:
+      # ESLint via the project's own Next.js config (eslint 8), not a pinned eslint 9 that
+      # can't read the .eslintrc flat-config.
       - id: eslint
-        files: ^apps/web/
-        types: [file]
-        types_or: [javascript, jsx, ts, tsx]
-        additional_dependencies:
-          - eslint@9.15.0
-          - eslint-config-next
+        name: eslint (next lint)
+        entry: bash -c 'cd apps/web && npx --no-install next lint'
+        language: system
+        files: ^apps/web/.*\.(js|jsx|ts|tsx)$
+        pass_filenames: false

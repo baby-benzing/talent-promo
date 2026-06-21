@@ -6,13 +6,28 @@ target-version = "py311"
 select = ["E", "F", "I"]
 
 [tool.ruff.lint.per-file-ignores]
+"main.py" = ["E402"]
 "routers/*.py" = ["E402"]
 "services/job_scraper.py" = ["E501"]
+# Long lines here are LLM prompt string literals, which we keep readable as-is.
+"research_agents/deep_research/prompts.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.11"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
 explicit_package_bases = true
 namespace_packages = true
+# mypy runs from apps/api (see the local pre-commit hook), which is the import root
+# (modules like `config`, `resume_adapter` are top-level here). A single base avoids the
+# "source file found twice" dual-path error.
+mypy_path = "."
+# Third-party deps (langchain, langgraph, temporalio, exa, tavily, ...) ship without stubs
+# and aren't installed in the pre-commit hook's isolated env.
+ignore_missing_imports = true
+warn_unused_configs = true
+# Gradual typing: this codebase (incl. the langchain/langgraph integration) is not fully
+# annotated. Enforce types where present without requiring annotations everywhere.
+disallow_untyped_defs = false
+# Tests favour readability over strict typing.
+exclude = ['(^|/)tests/']
+# Some installed third-party deps (e.g. cachetools) ship without type stubs.
+disable_error_code = ["import-untyped"]

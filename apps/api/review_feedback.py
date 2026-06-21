@@ -47,9 +47,8 @@ class FeedbackRevisionRequest(BaseModel):
         if self.line_end < self.line_start:
             raise ValueError("lineEnd must be greater than or equal to lineStart")
 
-        if (
-            self.selected_text != "Blank line"
-            and _normalize(self.selected_text) not in _normalize(self.compare_snapshot)
+        if self.selected_text != "Blank line" and _normalize(self.selected_text) not in _normalize(
+            self.compare_snapshot
         ):
             raise ValueError("selectedText must be present in compareSnapshot")
 
@@ -114,9 +113,7 @@ class LocalRevisionClient:
         del payload
         return ProposedRevision(
             proposedRevision=_fallback_revision(request),
-            rationale=(
-                "Local deterministic fallback. Replace this client with the hosted LLM adapter."
-            ),
+            rationale=("Local deterministic fallback. Replace this client with the hosted LLM adapter."),
         )
 
 
@@ -131,12 +128,8 @@ class AnthropicRevisionClient:
         payload: LLMRevisionPayload,
     ) -> ProposedRevision:
         del request
-        system_prompt = "\n\n".join(
-            message.content for message in payload.messages if message.role == "system"
-        )
-        user_prompt = "\n\n".join(
-            message.content for message in payload.messages if message.role == "user"
-        )
+        system_prompt = "\n\n".join(message.content for message in payload.messages if message.role == "system")
+        user_prompt = "\n\n".join(message.content for message in payload.messages if message.role == "user")
         tool_name = "propose_resume_revision"
 
         try:
@@ -158,13 +151,8 @@ class AnthropicRevisionClient:
                         "tools": [
                             {
                                 "name": tool_name,
-                                "description": (
-                                    "Return the targeted resume replacement and "
-                                    "one concise rationale."
-                                ),
-                                "input_schema": payload.response_format["json_schema"][
-                                    "schema"
-                                ],
+                                "description": ("Return the targeted resume replacement and " "one concise rationale."),
+                                "input_schema": payload.response_format["json_schema"]["schema"],
                             },
                         ],
                     },
@@ -178,9 +166,7 @@ class AnthropicRevisionClient:
             raw_revision = _extract_anthropic_tool_input(message, tool_name)
             return ProposedRevision.model_validate(raw_revision)
         except (KeyError, TypeError, ValidationError) as exc:
-            raise RevisionClientError(
-                "Anthropic revision response did not include a valid tool result"
-            ) from exc
+            raise RevisionClientError("Anthropic revision response did not include a valid tool result") from exc
 
 
 class MissingRevisionClientConfig(RevisionClientError):
@@ -194,9 +180,7 @@ class MisconfiguredRevisionClient:
         payload: LLMRevisionPayload,
     ) -> ProposedRevision:
         del request, payload
-        raise MissingRevisionClientConfig(
-            "ANTHROPIC_API_KEY is required for real revision generation."
-        )
+        raise MissingRevisionClientConfig("ANTHROPIC_API_KEY is required for real revision generation.")
 
 
 class FeedbackStore(Protocol):
@@ -254,11 +238,7 @@ class InMemoryFeedbackStore:
         if target_version_id is None:
             return records
 
-        return [
-            record
-            for record in records
-            if record.request.target_version_id == target_version_id
-        ]
+        return [record for record in records if record.request.target_version_id == target_version_id]
 
     async def update(
         self,
@@ -317,9 +297,7 @@ def build_llm_revision_payload(request: FeedbackRevisionRequest) -> LLMRevisionP
                     },
                     "rationale": {
                         "type": "string",
-                        "description": (
-                            "One concise sentence explaining why the revision fits the feedback."
-                        ),
+                        "description": ("One concise sentence explaining why the revision fits the feedback."),
                     },
                 },
             },

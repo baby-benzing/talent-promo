@@ -430,7 +430,7 @@ class ResearchNodes:
             ]
 
             response = self.research_model.invoke(messages)
-            synthesis_content = response.content
+            synthesis_content = str(response.content)
 
             # Extract skill alignment and recommendations
             skill_alignment = self._extract_skill_alignment(synthesis_content)
@@ -479,7 +479,7 @@ class ResearchNodes:
             ]
 
             response = self.report_model.invoke(messages)
-            final_report = response.content
+            final_report = str(response.content)
 
             # Parse report sections
             sections = self._parse_report_sections(final_report)
@@ -545,7 +545,7 @@ class ResearchNodes:
                     {
                         "label": angle["label"],
                         "summary": angle["summary"],
-                        "text": (response.content or "").strip(),
+                        "text": str(response.content or "").strip(),
                     }
                 )
             except Exception as e:
@@ -642,7 +642,7 @@ class ResearchNodes:
         final_response = self.research_model.invoke(messages)
 
         return {
-            "summary": final_response.content,
+            "summary": str(final_response.content),
             "raw_content": "\n\n".join([r["result"] for r in raw_results]),
             "sources": sources,
             "queries_used": queries_used,
@@ -785,7 +785,7 @@ class ResearchNodes:
         lines = report.split("\n")
 
         current_section = None
-        current_content = []
+        current_content: list[str] = []
 
         for line in lines:
             if line.startswith("## ") and not line.startswith("### "):

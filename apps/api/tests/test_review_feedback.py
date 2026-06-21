@@ -62,10 +62,7 @@ def test_build_llm_payload_contains_exact_feedback_context() -> None:
         "rationale",
     ]
     assert "Line range: 5-5" in user_message
-    assert (
-        "Product marketer who turns customer insight into practical launch plans."
-        in user_message
-    )
+    assert "Product marketer who turns customer insight into practical launch plans." in user_message
     assert "make this punchier and more revenue-specific" in user_message
     assert BASE_SNAPSHOT in user_message
     assert COMPARE_SNAPSHOT in user_message
@@ -97,8 +94,7 @@ def test_revision_client_selection_reads_local_env_file(
 ) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text(
-        "ANTHROPIC_API_KEY=test-key-from-env-file\n"
-        "ANTHROPIC_MODEL=test-model-from-env-file\n",
+        "ANTHROPIC_API_KEY=test-key-from-env-file\n" "ANTHROPIC_MODEL=test-model-from-env-file\n",
         encoding="utf-8",
     )
     monkeypatch.delenv("ALLOW_LOCAL_REVISION_FALLBACK", raising=False)
@@ -160,8 +156,7 @@ def test_revision_endpoint_feeds_structured_payload_to_llm_client() -> None:
             captured["payload"] = payload
             return ProposedRevision(
                 proposedRevision=(
-                    "Product marketing leader connecting customer insight to "
-                    "revenue-team launch plans."
+                    "Product marketing leader connecting customer insight to " "revenue-team launch plans."
                 ),
                 rationale="Tightens the sentence and adds the requested revenue focus.",
             )
@@ -189,8 +184,7 @@ def test_revision_endpoint_feeds_structured_payload_to_llm_client() -> None:
     assert body["lineStart"] == 5
     assert body["lineEnd"] == 5
     assert (
-        body["proposedRevision"]
-        == "Product marketing leader connecting customer insight to revenue-team launch plans."
+        body["proposedRevision"] == "Product marketing leader connecting customer insight to revenue-team launch plans."
     )
     assert body["rationale"] == "Tightens the sentence and adds the requested revenue focus."
     assert body["llmPayload"]["task"] == "resume_targeted_revision"
@@ -238,13 +232,8 @@ def test_revision_endpoint_persists_feedback_thread() -> None:
     assert len(records) == 1
     assert records[0]["id"] == "feedback-123"
     assert records[0]["status"] == "open"
-    assert records[0]["request"]["instruction"] == (
-        "make this punchier and more revenue-specific"
-    )
-    assert (
-        records[0]["revision"]["proposedRevision"]
-        == "Revenue-focused customer insight launch plan."
-    )
+    assert records[0]["request"]["instruction"] == ("make this punchier and more revenue-specific")
+    assert records[0]["revision"]["proposedRevision"] == "Revenue-focused customer insight launch plan."
 
 
 def test_feedback_thread_status_can_be_updated_after_user_action() -> None:

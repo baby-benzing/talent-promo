@@ -128,6 +128,4 @@ async def _simulate_research(run_id: str) -> None:
 
     # Mark as completed
     research_runs[run_id]["status"] = "completed"
-    research_runs[run_id]["events"].append(
-        {"type": "complete", "data": {"message": "Research completed successfully"}}
-    )
+    research_runs[run_id]["events"].append({"type": "complete", "data": {"message": "Research completed successfully"}})

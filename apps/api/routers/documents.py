@@ -30,6 +30,7 @@ MAX_FILE_SIZE = 5 * 1024 * 1024
 
 class ParseResponse(BaseModel):
     """Response model for document parsing"""
+
     success: bool
     text: Optional[str] = None
     type: Optional[str] = None
@@ -54,56 +55,32 @@ async def parse_document(file: UploadFile = File(...)) -> ParseResponse:
             raise HTTPException(status_code=400, detail="No filename provided")
 
         filename_lower = file.filename.lower()
-        if not (filename_lower.endswith('.pdf') or filename_lower.endswith('.docx')):
-            return ParseResponse(
-                success=False,
-                error="Only PDF and DOCX files are supported",
-                filename=file.filename
-            )
+        if not (filename_lower.endswith(".pdf") or filename_lower.endswith(".docx")):
+            return ParseResponse(success=False, error="Only PDF and DOCX files are supported", filename=file.filename)
 
         # Read file content
         content = await file.read()
 
         # Validate file size
         if len(content) > MAX_FILE_SIZE:
-            return ParseResponse(
-                success=False,
-                error="File size exceeds 5MB limit",
-                filename=file.filename
-            )
+            return ParseResponse(success=False, error="File size exceeds 5MB limit", filename=file.filename)
 
         if len(content) == 0:
-            return ParseResponse(
-                success=False,
-                error="File is empty",
-                filename=file.filename
-            )
+            return ParseResponse(success=False, error="File is empty", filename=file.filename)
 
         logger.info(f"Parsing document: {file.filename} ({len(content)} bytes)")
 
         # Parse the document
         result = parser.parse_document(content, file.filename)
 
-        return ParseResponse(
-            success=True,
-            text=result['text'],
-            type=result['type'],
-            filename=file.filename
-        )
+        return ParseResponse(success=True, text=result["text"], type=result["type"], filename=file.filename)
 
     except DocumentParserError as e:
         logger.error(f"Document parsing error for {file.filename}: {str(e)}")
-        return ParseResponse(
-            success=False,
-            error=str(e),
-            filename=file.filename
-        )
+        return ParseResponse(success=False, error=str(e), filename=file.filename)
     except Exception as e:
         logger.error(f"Unexpected error parsing {file.filename}: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to parse document: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail=f"Failed to parse document: {str(e)}")
 
 
 @router.get("/health")

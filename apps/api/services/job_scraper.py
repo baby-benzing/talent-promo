@@ -21,6 +21,7 @@ job_cache: TTLCache[str, Dict[str, Any]] = TTLCache(maxsize=100, ttl=3600)
 
 class ScraperError(Exception):
     """Custom exception for scraper errors"""
+
     pass
 
 
@@ -28,9 +29,7 @@ class JobScraper:
     """Main job scraper class that coordinates platform-specific scrapers"""
 
     def __init__(self) -> None:
-        self.headers = {
-            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
-        }
+        self.headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
         self.timeout = 10
 
     async def fetch_job(self, url: str) -> Dict[str, Any]:
@@ -74,7 +73,7 @@ class JobScraper:
             job_data["metadata"] = {
                 "retrievedDate": datetime.now().isoformat(),
                 "retrievalMethod": "scraper",
-                "dataQuality": self._calculate_quality_score(job_data)
+                "dataQuality": self._calculate_quality_score(job_data),
             }
 
             # Cache the result
@@ -109,42 +108,40 @@ class JobScraper:
         # In production, you'd need to use Playwright or Selenium
 
         try:
-            response = await asyncio.to_thread(
-                requests.get, url, headers=self.headers, timeout=self.timeout
-            )
+            response = await asyncio.to_thread(requests.get, url, headers=self.headers, timeout=self.timeout)
             response.raise_for_status()
-            soup = BeautifulSoup(response.content, 'lxml')
+            soup = BeautifulSoup(response.content, "lxml")
 
             # Extract job data (simplified - actual selectors may vary)
             job_data = {
                 "id": self._generate_id(),
-                "title": self._extract_text(soup, ['h1', '.job-title'], "Unknown Title"),
+                "title": self._extract_text(soup, ["h1", ".job-title"], "Unknown Title"),
                 "jobId": self._extract_job_id_from_url(url),
                 "company": {
-                    "name": self._extract_text(soup, ['.company-name', '.topcard__org-name-link'], "Unknown Company"),
+                    "name": self._extract_text(soup, [".company-name", ".topcard__org-name-link"], "Unknown Company"),
                     "industry": "",
                     "size": "",
                     "website": "",
                     "logo": "",
-                    "description": ""
+                    "description": "",
                 },
                 "location": {
-                    "specificLocation": self._extract_text(soup, ['.job-location', '.topcard__flavor--bullet'], "Remote"),
+                    "specificLocation": self._extract_text(
+                        soup, [".job-location", ".topcard__flavor--bullet"], "Remote"
+                    ),
                     "remote": "remote" in url.lower(),
-                    "hybrid": False
+                    "hybrid": False,
                 },
-                "workLocation": self._determine_work_location(
-                    self._extract_text(soup, ['.job-location'], "")
-                ),
+                "workLocation": self._determine_work_location(self._extract_text(soup, [".job-location"], "")),
                 "jobType": "Full-time",
-                "description": self._extract_text(soup, ['.description__text', '.show-more-less-html'], ""),
+                "description": self._extract_text(soup, [".description__text", ".show-more-less-html"], ""),
                 "requirements": [],
                 "preferredQualifications": [],
                 "benefits": [],
                 "salaryRange": None,
                 "postedDate": None,
                 "closingDate": None,
-                "applicationInfo": None
+                "applicationInfo": None,
             }
 
             return job_data
@@ -155,32 +152,34 @@ class JobScraper:
     async def _scrape_indeed(self, url: str) -> Dict:
         """Scrape Indeed job posting"""
         try:
-            response = await asyncio.to_thread(
-                requests.get, url, headers=self.headers, timeout=self.timeout
-            )
+            response = await asyncio.to_thread(requests.get, url, headers=self.headers, timeout=self.timeout)
             response.raise_for_status()
-            soup = BeautifulSoup(response.content, 'lxml')
+            soup = BeautifulSoup(response.content, "lxml")
 
             # Extract description
-            description_elem = soup.find('div', id='jobDescriptionText')
+            description_elem = soup.find("div", id="jobDescriptionText")
             description = description_elem.get_text(strip=True) if description_elem else ""
 
             job_data = {
                 "id": self._generate_id(),
-                "title": self._extract_text(soup, ['h1.jobsearch-JobInfoHeader-title'], "Unknown Title"),
+                "title": self._extract_text(soup, ["h1.jobsearch-JobInfoHeader-title"], "Unknown Title"),
                 "jobId": self._extract_job_id_from_url(url),
                 "company": {
-                    "name": self._extract_text(soup, ['[data-company-name]', '.jobsearch-InlineCompanyRating > div'], "Unknown Company"),
+                    "name": self._extract_text(
+                        soup, ["[data-company-name]", ".jobsearch-InlineCompanyRating > div"], "Unknown Company"
+                    ),
                     "industry": "",
                     "size": "",
                     "website": "",
                     "logo": "",
-                    "description": ""
+                    "description": "",
                 },
                 "location": {
-                    "specificLocation": self._extract_text(soup, ['[data-testid="job-location"]', '.jobsearch-JobInfoHeader-subtitle'], "Remote"),
+                    "specificLocation": self._extract_text(
+                        soup, ['[data-testid="job-location"]', ".jobsearch-JobInfoHeader-subtitle"], "Remote"
+                    ),
                     "remote": "remote" in description.lower(),
-                    "hybrid": "hybrid" in description.lower()
+                    "hybrid": "hybrid" in description.lower(),
                 },
                 "workLocation": self._determine_work_location(description),
                 "jobType": self._extract_job_type(description),
@@ -191,7 +190,7 @@ class JobScraper:
                 "salaryRange": self._extract_salary(soup),
                 "postedDate": None,
                 "closingDate": None,
-                "applicationInfo": None
+                "applicationInfo": None,
             }
 
             return job_data
@@ -202,15 +201,13 @@ class JobScraper:
     async def _scrape_glassdoor(self, url: str) -> Dict:
         """Scrape Glassdoor job posting"""
         try:
-            response = await asyncio.to_thread(
-                requests.get, url, headers=self.headers, timeout=self.timeout
-            )
+            response = await asyncio.to_thread(requests.get, url, headers=self.headers, timeout=self.timeout)
             response.raise_for_status()
-            soup = BeautifulSoup(response.content, 'lxml')
+            soup = BeautifulSoup(response.content, "lxml")
 
             job_data = {
                 "id": self._generate_id(),
-                "title": self._extract_text(soup, ['[data-test="job-title"]', 'h1'], "Unknown Title"),
+                "title": self._extract_text(soup, ['[data-test="job-title"]', "h1"], "Unknown Title"),
                 "jobId": self._extract_job_id_from_url(url),
                 "company": {
                     "name": self._extract_text(soup, ['[data-test="employer-name"]'], "Unknown Company"),
@@ -218,23 +215,23 @@ class JobScraper:
                     "size": "",
                     "website": "",
                     "logo": "",
-                    "description": ""
+                    "description": "",
                 },
                 "location": {
                     "specificLocation": self._extract_text(soup, ['[data-test="location"]'], "Remote"),
                     "remote": False,
-                    "hybrid": False
+                    "hybrid": False,
                 },
                 "workLocation": "Onsite",
                 "jobType": "Full-time",
-                "description": self._extract_text(soup, ['[data-test="jobDescriptionText"]', '.desc'], ""),
+                "description": self._extract_text(soup, ['[data-test="jobDescriptionText"]', ".desc"], ""),
                 "requirements": [],
                 "preferredQualifications": [],
                 "benefits": [],
                 "salaryRange": None,
                 "postedDate": None,
                 "closingDate": None,
-                "applicationInfo": None
+                "applicationInfo": None,
             }
 
             return job_data
@@ -245,39 +242,33 @@ class JobScraper:
     async def _scrape_angellist(self, url: str) -> Dict:
         """Scrape AngelList/Wellfound job posting"""
         try:
-            response = await asyncio.to_thread(
-                requests.get, url, headers=self.headers, timeout=self.timeout
-            )
+            response = await asyncio.to_thread(requests.get, url, headers=self.headers, timeout=self.timeout)
             response.raise_for_status()
-            soup = BeautifulSoup(response.content, 'lxml')
+            soup = BeautifulSoup(response.content, "lxml")
 
             job_data = {
                 "id": self._generate_id(),
-                "title": self._extract_text(soup, ['h1'], "Unknown Title"),
+                "title": self._extract_text(soup, ["h1"], "Unknown Title"),
                 "jobId": self._extract_job_id_from_url(url),
                 "company": {
-                    "name": self._extract_text(soup, ['.company-name'], "Unknown Company"),
+                    "name": self._extract_text(soup, [".company-name"], "Unknown Company"),
                     "industry": "",
                     "size": "",
                     "website": "",
                     "logo": "",
-                    "description": ""
+                    "description": "",
                 },
-                "location": {
-                    "specificLocation": "Remote",
-                    "remote": True,
-                    "hybrid": False
-                },
+                "location": {"specificLocation": "Remote", "remote": True, "hybrid": False},
                 "workLocation": "Remote",
                 "jobType": "Full-time",
-                "description": self._extract_text(soup, ['.job-description'], ""),
+                "description": self._extract_text(soup, [".job-description"], ""),
                 "requirements": [],
                 "preferredQualifications": [],
                 "benefits": [],
                 "salaryRange": None,
                 "postedDate": None,
                 "closingDate": None,
-                "applicationInfo": None
+                "applicationInfo": None,
             }
 
             return job_data
@@ -288,14 +279,12 @@ class JobScraper:
     async def _scrape_generic(self, url: str) -> Dict:
         """Generic scraper for company career pages"""
         try:
-            response = await asyncio.to_thread(
-                requests.get, url, headers=self.headers, timeout=self.timeout
-            )
+            response = await asyncio.to_thread(requests.get, url, headers=self.headers, timeout=self.timeout)
             response.raise_for_status()
-            soup = BeautifulSoup(response.content, 'lxml')
+            soup = BeautifulSoup(response.content, "lxml")
 
             # Extract all text content for better parsing
-            all_text = soup.get_text(separator='\n', strip=True)
+            all_text = soup.get_text(separator="\n", strip=True)
 
             # Try to find title - be more aggressive
             title = self._extract_title(soup)
@@ -320,12 +309,14 @@ class JobScraper:
                     "size": "",
                     "website": f"{urlparse(url).scheme}://{urlparse(url).netloc}",
                     "logo": "",
-                    "description": ""
+                    "description": "",
                 },
                 "location": {
-                    "specificLocation": self._extract_text(soup, ['[class*="location"]', '[class*="Location"]'], "Unknown"),
+                    "specificLocation": self._extract_text(
+                        soup, ['[class*="location"]', '[class*="Location"]'], "Unknown"
+                    ),
                     "remote": "remote" in description.lower(),
-                    "hybrid": "hybrid" in description.lower()
+                    "hybrid": "hybrid" in description.lower(),
                 },
                 "workLocation": self._determine_work_location(description),
                 "jobType": self._extract_job_type(description),
@@ -336,7 +327,7 @@ class JobScraper:
                 "salaryRange": salary_range,
                 "postedDate": None,
                 "closingDate": None,
-                "applicationInfo": None
+                "applicationInfo": None,
             }
 
             return job_data
@@ -350,13 +341,13 @@ class JobScraper:
         """Extract job title with multiple strategies"""
         # Try common selectors
         title_selectors = [
-            'h1',
-            '.job-title',
+            "h1",
+            ".job-title",
             '[class*="title"]',
             '[class*="Title"]',
             '[data-testid*="title"]',
-            'header h1',
-            'main h1'
+            "header h1",
+            "main h1",
         ]
 
         for selector in title_selectors:
@@ -366,44 +357,59 @@ class JobScraper:
                 # Filter out obviously bad titles
                 if title and len(title) > 5 and len(title) < 200:
                     # Check if it looks like a job title (not just generic page title)
-                    if not any(bad in title.lower() for bad in ['careers', 'job openings', 'apply now', 'just a moment']):
+                    if not any(
+                        bad in title.lower() for bad in ["careers", "job openings", "apply now", "just a moment"]
+                    ):
                         return title
 
         return "Unknown Title"
 
     def _extract_title_from_description(self, description: str, url: str) -> str:
         """Extract job title from description text as fallback"""
-        lines = [line.strip() for line in description.split('\n') if line.strip()]
+        lines = [line.strip() for line in description.split("\n") if line.strip()]
 
         # Strategy 1: For OpenAI and similar career pages
         # Look for title after "Careers" line
         for i, line in enumerate(lines):
-            if line.lower() in ['careers', 'career', 'jobs']:
+            if line.lower() in ["careers", "career", "jobs"]:
                 # Title is usually the next line
                 if i + 1 < len(lines):
                     next_line = lines[i + 1]
                     # Check if it looks like a job title
                     if len(next_line) > 10 and len(next_line) < 200:
-                        if not any(bad in next_line.lower() for bad in ['apply now', 'about', 'location', 'compensation']):
+                        if not any(
+                            bad in next_line.lower() for bad in ["apply now", "about", "location", "compensation"]
+                        ):
                             return next_line
 
         # Strategy 2: Look for lines that contain common job title keywords
-        job_keywords = ['engineer', 'developer', 'manager', 'designer', 'analyst', 'scientist',
-                       'director', 'specialist', 'coordinator', 'lead', 'architect']
+        job_keywords = [
+            "engineer",
+            "developer",
+            "manager",
+            "designer",
+            "analyst",
+            "scientist",
+            "director",
+            "specialist",
+            "coordinator",
+            "lead",
+            "architect",
+        ]
         for line in lines[:10]:  # Check first 10 lines only
             if len(line) > 10 and len(line) < 200:
                 if any(keyword in line.lower() for keyword in job_keywords):
                     # Make sure it's not part of a sentence
-                    if not line.endswith('.') and not line.startswith('We'):
+                    if not line.endswith(".") and not line.startswith("We"):
                         return line
 
         # Strategy 3: Extract from URL if it has a descriptive path
         # e.g., /careers/software-engineer-role/
-        url_parts = urlparse(url).path.split('/')
+        url_parts = urlparse(url).path.split("/")
         for part in url_parts:
             if part and len(part) > 10:
                 # Convert kebab-case to title case
-                title_candidate = part.replace('-', ' ').replace('_', ' ').title()
+                title_candidate = part.replace("-", " ").replace("_", " ").title()
                 if any(keyword in title_candidate.lower() for keyword in job_keywords):
                     return title_candidate
 
@@ -419,14 +425,14 @@ class JobScraper:
             '[class*="Details"]',
             '[class*="content"]',
             '[class*="Content"]',
-            'main',
-            'article'
+            "main",
+            "article",
         ]
 
         for selector in desc_selectors:
             elem = soup.select_one(selector)
             if elem:
-                text = elem.get_text(separator='\n', strip=True)
+                text = elem.get_text(separator="\n", strip=True)
                 if text and len(text) > 100:  # Must have substantial content
                     return text
 
@@ -442,14 +448,14 @@ class JobScraper:
             return None
 
         # Pattern 1: "$325K – $405K" or "$325,000 - $405,000"
-        pattern1 = r'\$(\d{1,3}[,\.]?\d{0,3})[Kk]?\s*[–—-]\s*\$(\d{1,3}[,\.]?\d{0,3})[Kk]?'
+        pattern1 = r"\$(\d{1,3}[,\.]?\d{0,3})[Kk]?\s*[–—-]\s*\$(\d{1,3}[,\.]?\d{0,3})[Kk]?"
         match = re.search(pattern1, text)
         if match:
             min_val = self._parse_salary_number(match.group(1))
             max_val = self._parse_salary_number(match.group(2))
 
             # Check if values have K suffix
-            if 'K' in match.group(0) or 'k' in match.group(0):
+            if "K" in match.group(0) or "k" in match.group(0):
                 min_val *= 1000
                 max_val *= 1000
 
@@ -458,11 +464,11 @@ class JobScraper:
                 "max": int(max_val),
                 "currency": "USD",
                 "period": "Year",
-                "displayText": match.group(0)
+                "displayText": match.group(0),
             }
 
         # Pattern 2: "Compensation$325K – $405K"
-        pattern2 = r'Compensation\s*\$(\d{1,3}[,\.]?\d{0,3})[Kk]?\s*[–—-]\s*\$?(\d{1,3}[,\.]?\d{0,3})[Kk]?'
+        pattern2 = r"Compensation\s*\$(\d{1,3}[,\.]?\d{0,3})[Kk]?\s*[–—-]\s*\$?(\d{1,3}[,\.]?\d{0,3})[Kk]?"
         match = re.search(pattern2, text, re.IGNORECASE)
         if match:
             min_val = self._parse_salary_number(match.group(1))
@@ -478,30 +484,24 @@ class JobScraper:
                 "max": int(max_val),
                 "currency": "USD",
                 "period": "Year",
-                "displayText": match.group(0)
+                "displayText": match.group(0),
             }
 
         # Pattern 3: "$150k-$200k" (compact format)
-        pattern3 = r'\$(\d{1,3})[Kk]\s*-\s*\$?(\d{1,3})[Kk]'
+        pattern3 = r"\$(\d{1,3})[Kk]\s*-\s*\$?(\d{1,3})[Kk]"
         match = re.search(pattern3, text, re.IGNORECASE)
         if match:
             min_val = int(match.group(1)) * 1000
             max_val = int(match.group(2)) * 1000
 
-            return {
-                "min": min_val,
-                "max": max_val,
-                "currency": "USD",
-                "period": "Year",
-                "displayText": match.group(0)
-            }
+            return {"min": min_val, "max": max_val, "currency": "USD", "period": "Year", "displayText": match.group(0)}
 
         return None
 
     def _parse_salary_number(self, text: str) -> float:
         """Parse salary number from text, handling commas and decimals"""
         # Remove commas and convert to float
-        cleaned = text.replace(',', '').replace('.', '')
+        cleaned = text.replace(",", "").replace(".", "")
         try:
             return float(cleaned)
         except ValueError:
@@ -518,7 +518,7 @@ class JobScraper:
     def _extract_job_id_from_url(self, url: str) -> str:
         """Extract job ID from URL"""
         # Try to find numeric ID in URL
-        match = re.search(r'/(\d+)(?:/|$|\?)', url)
+        match = re.search(r"/(\d+)(?:/|$|\?)", url)
         if match:
             return match.group(1)
         return ""
@@ -528,8 +528,8 @@ class JobScraper:
         parsed = urlparse(url)
         hostname = parsed.hostname or ""
         # Remove www. and TLD
-        company = re.sub(r'^www\.', '', hostname)
-        company = re.sub(r'\.[^.]+$', '', company)
+        company = re.sub(r"^www\.", "", hostname)
+        company = re.sub(r"\.[^.]+$", "", company)
         return company.title()
 
     def _determine_work_location(self, text: str) -> str:
@@ -562,9 +562,9 @@ class JobScraper:
 
         # Look for requirements sections with various headers
         req_patterns = [
-            r'(?:requirements?|qualifications?|must have|you might thrive if you|you\'ll need):?\s*(.*?)(?:preferred|nice to have|responsibilities|benefits|about (?:the role|us)|what we offer|$)',
-            r'(?:experience|skills?) required:?\s*(.*?)(?:preferred|nice to have|responsibilities|benefits|$)',
-            r'minimum qualifications?:?\s*(.*?)(?:preferred|responsibilities|benefits|$)'
+            r"(?:requirements?|qualifications?|must have|you might thrive if you|you\'ll need):?\s*(.*?)(?:preferred|nice to have|responsibilities|benefits|about (?:the role|us)|what we offer|$)",
+            r"(?:experience|skills?) required:?\s*(.*?)(?:preferred|nice to have|responsibilities|benefits|$)",
+            r"minimum qualifications?:?\s*(.*?)(?:preferred|responsibilities|benefits|$)",
         ]
 
         for pattern in req_patterns:
@@ -574,35 +574,27 @@ class JobScraper:
 
                 # Split by bullet points, newlines, or numbered lists
                 # Common patterns: "•", "-", "*", "1.", "2.", etc.
-                items = re.split(r'(?:\n\s*(?:[•\-\*▪]|\d+[\.\)])\s+)', req_text)
+                items = re.split(r"(?:\n\s*(?:[•\-\*▪]|\d+[\.\)])\s+)", req_text)
 
                 for item in items:
                     item = item.strip()
                     # Filter reasonable requirements
                     if 10 < len(item) < 500:
                         # Remove trailing punctuation and clean up
-                        item = re.sub(r'[\.,:;]+$', '', item)
-                        requirements.append({
-                            "text": item,
-                            "required": True,
-                            "category": "other"
-                        })
+                        item = re.sub(r"[\.,:;]+$", "", item)
+                        requirements.append({"text": item, "required": True, "category": "other"})
 
                 if requirements:
                     break
 
         # If no structured requirements found, try extracting lines with "years of experience"
         if not requirements:
-            experience_pattern = r'(?:^|\n)\s*([^\n]*\d+\+?\s*years?[^\n]*)'
+            experience_pattern = r"(?:^|\n)\s*([^\n]*\d+\+?\s*years?[^\n]*)"
             matches = re.findall(experience_pattern, text, re.IGNORECASE | re.MULTILINE)
             for match_str in matches[:5]:  # Limit to 5
                 item = match_str.strip()
                 if 10 < len(item) < 500:
-                    requirements.append({
-                        "text": item,
-                        "required": True,
-                        "category": "experience"
-                    })
+                    requirements.append({"text": item, "required": True, "category": "experience"})
 
         return requirements[:15]  # Limit to 15 requirements
 
@@ -611,28 +603,32 @@ class JobScraper:
         benefits = []
 
         benefit_keywords = [
-            "health insurance", "dental", "vision", "401k", "pto", "vacation",
-            "remote work", "flexible hours", "equity", "stock options",
-            "professional development", "tuition", "gym", "wellness"
+            "health insurance",
+            "dental",
+            "vision",
+            "401k",
+            "pto",
+            "vacation",
+            "remote work",
+            "flexible hours",
+            "equity",
+            "stock options",
+            "professional development",
+            "tuition",
+            "gym",
+            "wellness",
         ]
 
         text_lower = text.lower()
         for keyword in benefit_keywords:
             if keyword in text_lower:
-                benefits.append({
-                    "category": "other",
-                    "description": keyword.title()
-                })
+                benefits.append({"category": "other", "description": keyword.title()})
 
         return benefits[:15]  # Limit to 15 benefits
 
     def _extract_salary(self, soup: BeautifulSoup) -> Optional[Dict]:
         """Extract salary information from soup"""
-        salary_selectors = [
-            '[data-testid="salaryInfoAndJobType"]',
-            '.salary-snippet',
-            '[class*="salary"]'
-        ]
+        salary_selectors = ['[data-testid="salaryInfoAndJobType"]', ".salary-snippet", '[class*="salary"]']
 
         salary_text = self._extract_text(soup, salary_selectors)
         if not salary_text:
@@ -640,14 +636,14 @@ class JobScraper:
 
         # Try to parse salary range
         # This is a simplified version - production would need more robust parsing
-        salary_match = re.search(r'\$?([\d,]+)\s*-\s*\$?([\d,]+)', salary_text)
+        salary_match = re.search(r"\$?([\d,]+)\s*-\s*\$?([\d,]+)", salary_text)
         if salary_match:
             return {
-                "min": int(salary_match.group(1).replace(',', '')),
-                "max": int(salary_match.group(2).replace(',', '')),
+                "min": int(salary_match.group(1).replace(",", "")),
+                "max": int(salary_match.group(2).replace(",", "")),
                 "currency": "USD",
                 "period": "Year",
-                "displayText": salary_text
+                "displayText": salary_text,
             }
 
         return None
@@ -661,7 +657,7 @@ class JobScraper:
             "description": 0.25,
             "location": 0.1,
             "requirements": 0.15,
-            "salary": 0.15
+            "salary": 0.15,
         }
 
         if job_data.get("title") and job_data["title"] != "Unknown Title":
@@ -688,4 +684,5 @@ class JobScraper:
         """Generate a unique ID"""
         import random
         from datetime import datetime
+
         return f"job-{int(datetime.now().timestamp())}-{random.randint(1000, 9999)}"

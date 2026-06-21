@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 class DocumentParserError(Exception):
     """Custom exception for document parsing errors"""
+
     pass
 
 
@@ -58,7 +59,7 @@ class DocumentParser:
                         if text:
                             text_pages.append(text)
 
-                full_text = '\n\n=== PAGE BREAK ===\n\n'.join(text_pages)
+                full_text = "\n\n=== PAGE BREAK ===\n\n".join(text_pages)
 
                 if full_text.strip():
                     return full_text
@@ -80,7 +81,7 @@ class DocumentParser:
                 text = page.extract_text(extraction_mode="layout")
                 if text:
                     # Clean up excessive whitespace while preserving structure
-                    lines = text.split('\n')
+                    lines = text.split("\n")
                     cleaned_lines = []
                     for line in lines:
                         # Keep lines with content, preserve some spacing
@@ -88,9 +89,9 @@ class DocumentParser:
                         if cleaned_line.strip():
                             cleaned_lines.append(cleaned_line)
 
-                    text_pages.append('\n'.join(cleaned_lines))
+                    text_pages.append("\n".join(cleaned_lines))
 
-            full_text = '\n\n=== PAGE BREAK ===\n\n'.join(text_pages)
+            full_text = "\n\n=== PAGE BREAK ===\n\n".join(text_pages)
 
             if not full_text.strip():
                 raise DocumentParserError("No text content found in PDF")
@@ -128,13 +129,13 @@ class DocumentParser:
             table_text = []
             for table in doc.tables:
                 for row in table.rows:
-                    row_text = ' | '.join(cell.text for cell in row.cells)
+                    row_text = " | ".join(cell.text for cell in row.cells)
                     if row_text.strip():
                         table_text.append(row_text)
 
-            full_text = '\n'.join(paragraphs)
+            full_text = "\n".join(paragraphs)
             if table_text:
-                full_text += '\n\n' + '\n'.join(table_text)
+                full_text += "\n\n" + "\n".join(table_text)
 
             if not full_text.strip():
                 raise DocumentParserError("No text content found in DOCX")
@@ -161,13 +162,11 @@ class DocumentParser:
         """
         filename_lower = filename.lower()
 
-        if filename_lower.endswith('.pdf'):
+        if filename_lower.endswith(".pdf"):
             text = self.parse_pdf(file_content)
-            return {'text': text, 'type': 'pdf'}
-        elif filename_lower.endswith('.docx'):
+            return {"text": text, "type": "pdf"}
+        elif filename_lower.endswith(".docx"):
             text = self.parse_docx(file_content)
-            return {'text': text, 'type': 'docx'}
+            return {"text": text, "type": "docx"}
         else:
-            raise DocumentParserError(
-                f"Unsupported file format. Only PDF and DOCX are supported. Got: {filename}"
-            )
+            raise DocumentParserError(f"Unsupported file format. Only PDF and DOCX are supported. Got: {filename}")

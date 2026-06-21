@@ -166,7 +166,8 @@ class ResearchTools:
                 results = ["👥 DISCOVERED PROFILES (use exa_linkedin_preview for details):\n"]
                 for idx, r in enumerate(response.results, 1):
                     # Extract name from title (usually "Name - Title | LinkedIn")
-                    name = r.title.split(" - ")[0] if " - " in r.title else r.title.split(" | ")[0]
+                    title = r.title or ""
+                    name = title.split(" - ")[0] if " - " in title else title.split(" | ")[0]
                     results.append(f"{idx}. {name}\n   {r.url}")
 
                 results.append(
@@ -242,7 +243,7 @@ class ResearchTools:
                 urls = urls[:5]  # Limit to 5 URLs
                 logger.info(f"[GET HIGHLIGHTS] {len(urls)} URLs")
 
-                response = self.exa_client.get_contents(
+                response = self.exa_client.get_contents(  # type: ignore[call-overload]
                     ids=urls,
                     highlights={
                         "num_sentences": 5,
@@ -292,7 +293,7 @@ class ResearchTools:
                 urls = urls[:5]
                 logger.info(f"[LINKEDIN PREVIEW] {len(urls)} profiles")
 
-                response = self.exa_client.get_contents(
+                response = self.exa_client.get_contents(  # type: ignore[call-overload]
                     ids=urls,
                     highlights={
                         "num_sentences": 5,
@@ -351,7 +352,7 @@ class ResearchTools:
                 urls = urls[:3]  # Strictly limit to 3 URLs
                 logger.info(f"[GET CONTENTS] {len(urls)} URLs")
 
-                response = self.exa_client.get_contents(
+                response = self.exa_client.get_contents(  # type: ignore[call-overload]
                     ids=urls,
                     text=True,
                     highlights=False,

@@ -21,6 +21,7 @@ from temporal.workflows.deep_research_workflow import (  # type: ignore # noqa: 
 from temporal.workflows.deep_research_workflow import (  # type: ignore # noqa: E402
     DeepResearchResult,
     DeepResearchWorkflow,
+    DeepResearchWorkflowResult,
 )
 from temporal.workflows.research_workflow import (  # type: ignore # noqa: E402
     ResearchRequest as WorkflowResearchRequest,
@@ -28,6 +29,7 @@ from temporal.workflows.research_workflow import (  # type: ignore # noqa: E402
 from temporal.workflows.research_workflow import (  # type: ignore # noqa: E402
     ResearchResult,
     ResearchWorkflow,
+    ResearchWorkflowResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -281,8 +283,9 @@ async def get_workflow_status(workflow_id: str) -> ResearchStatusResponse:
         # Get Temporal client
         client = await get_temporal_client()
 
-        # Get workflow handle
-        handle = client.get_workflow_handle(workflow_id)
+        # Get workflow handle. result_type is required: an untyped handle deserializes the
+        # workflow result to a plain dict, breaking attribute access on the model.
+        handle = client.get_workflow_handle(workflow_id, result_type=ResearchWorkflowResult)
 
         # Check workflow status without blocking
         description = await handle.describe()
@@ -423,8 +426,8 @@ async def get_deep_workflow_status(workflow_id: str) -> DeepResearchStatusRespon
         # Reuse the cached deep-research client (avoids a fresh connection per poll).
         client = await get_deep_temporal_client()
 
-        # Get workflow handle
-        handle = client.get_workflow_handle(workflow_id)
+        # Get workflow handle (typed: an untyped handle yields a plain dict result).
+        handle = client.get_workflow_handle(workflow_id, result_type=DeepResearchWorkflowResult)
 
         # Check workflow status without blocking
         description = await handle.describe()
@@ -499,7 +502,9 @@ async def get_deep_result(workflow_id: str) -> DeepResultResponse:
 
     try:
         client = await get_deep_temporal_client()
-        handle = client.get_workflow_handle(workflow_id)
+        # Typed handle: without result_type, handle.result() returns a plain dict and
+        # attribute access on the model fails (found by the live smoke test).
+        handle = client.get_workflow_handle(workflow_id, result_type=DeepResearchWorkflowResult)
         description = await handle.describe()
         status_name = description.status.name if description.status else "UNKNOWN"
 

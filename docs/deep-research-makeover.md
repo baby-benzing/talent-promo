@@ -119,3 +119,33 @@ research caching with differentiated TTLs.
 3. ⏳ **Fabrication policy** when a claim can't be grounded within the refine cap — fail,
    `needs-review`, or drop the section? *(needed at Phase 5)*
 4. ⏳ **Multi-variant resume output** — real requirement or skip? *(needed at Phase 5)*
+
+---
+
+## FINAL DISPOSITION (2026-07-02): branch ARCHIVED — do not merge
+
+**Owner decision:** this branch will NOT be merged. V2 starts from scratch off current `main`.
+Treat this branch as a **parts depot + lessons record**, not a deliverable.
+
+Why (three independent reasons):
+1. **Product shape** — the flow here auto-drafts immediately after research, skipping the designed
+   Conversation (Q&A) stage. Drafting without user-provided evidence is a rewording engine, not the
+   concierge product. Drafting must come AFTER Q&A.
+2. **Production safety** — the hosted product is on Vercel with auto-deploy from `main`. Merging
+   would immediately ship: a homepage swap (demo diff UI), global style changes to every page, a
+   dependency big-bang (pydantic 2.7→2.12, temporalio 1.6→1.18, +langchain stack), and a
+   pnpm lockfile bumped to v9.0 while CI pins pnpm 8 (build/CI breakage near-certain).
+3. **V2 architecture** — the next version is evidence-first (multi-resume claim corpus → judge-gated
+   tailoring), which restructures this flow anyway.
+
+What IS validated and worth mining later (live smoke test passed, ~75s end-to-end):
+- Parallel research fan-out (asyncio.gather over sub-agents), structured extraction via
+  with_structured_output, the drafter node (as a renderer), resume_adapter + /deep-result shape,
+  the diff-review UI, tests (52 py + 4 e2e), working pre-commit config.
+
+Hard-won bugs to not re-learn (found only by the live run; unit tests were green):
+- `workflow.RetryPolicy` does not exist — use `temporalio.common.RetryPolicy`. A bad reference in
+  workflow code crashes the workflow task and retries silently forever (stuck RUNNING).
+- `client.get_workflow_handle(id)` without `result_type=` deserializes results to plain dicts —
+  attribute access on the expected pydantic model fails only at runtime.
+- `temporal` CLI on macOS may need `--address 127.0.0.1:7233` (IPv6 localhost resolution).
